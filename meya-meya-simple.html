@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEYA MEYA</title>
+<!-- MEYA MEYA simple version: one file, no build step. Open it in a browser.
+     STRUCTURE: DATA (mock courses) -> i18n (T) -> state (S) -> views (home/course) -> draw().
+     Uploaded videos live only in memory (URL.createObjectURL). For real saving, send the file
+     to storage (S3 / Cloudinary / Supabase) in addLesson() and keep the returned URL in lesson.src. -->
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#142B50;--blue:#0056D2;--bg:#fff;--soft:#F5F7FA;--tx:#1F1F1F;--mu:#5B6573;--bd:#DAE1EA}
+*{box-sizing:border-box}body{margin:0;font:400 15px/1.6 Cairo,Inter,sans-serif;color:var(--tx);background:var(--bg)}
+html[lang=en] body{font-family:Inter,Cairo,sans-serif}
+button,input{font:inherit}
+nav{display:flex;gap:12px;align-items:center;padding:12px 24px;border-bottom:1px solid var(--bd);position:sticky;top:0;background:#fff;z-index:3;flex-wrap:wrap}
+.logo{font-weight:800;font-size:20px;color:var(--navy);cursor:pointer}.logo b{color:var(--blue)}
+nav input[type=search]{flex:1;min-width:140px;max-width:420px;padding:8px 14px;border:1px solid var(--bd);border-radius:99px}
+.btn{border:1px solid var(--blue);background:var(--blue);color:#fff;border-radius:8px;padding:8px 16px;font-weight:600;cursor:pointer}.btn.o{background:#fff;color:var(--blue)}.btn.s{padding:4px 10px;font-size:13px}
+.hero{background:var(--navy);color:#fff;padding:44px 24px}.hero h1{margin:0 0 6px;font-size:clamp(26px,5vw,42px)}.hero p{margin:0;opacity:.85}
+.wrap{max-width:1100px;margin:auto;padding:24px}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+.card{border:1px solid var(--bd);border-radius:12px;overflow:hidden;cursor:pointer;background:#fff}.card:hover{box-shadow:0 4px 14px #0001}
+.img{height:120px;display:grid;place-items:center;font-size:42px;color:#fff}.card .b{padding:12px}.card h3{margin:0 0 4px;font-size:16px}.mu{color:var(--mu);font-size:13px}
+.course{display:grid;grid-template-columns:1fr 340px;gap:20px}
+video,.ph{width:100%;aspect-ratio:16/9;background:#000;border-radius:10px}.ph{display:grid;place-items:center;color:#fff;text-align:center;padding:16px}
+.side{border:1px solid var(--bd);border-radius:12px;padding:12px;align-self:start}
+.les{display:flex;gap:8px;align-items:center;padding:8px;border-radius:8px;cursor:pointer}.les:hover,.les.on{background:#E8F0FE}.les.on{font-weight:600}
+.bar{height:6px;background:var(--bd);border-radius:6px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--blue)}
+.up{background:var(--soft);border:1px dashed var(--bd);border-radius:12px;padding:12px;margin-top:14px}
+.up input{width:100%;padding:8px;margin:4px 0 8px;border:1px solid var(--bd);border-radius:8px;background:#fff}
+.empty{padding:40px;text-align:center;color:var(--mu)}
+@media(max-width:800px){.course{grid-template-columns:1fr}}
+:focus-visible{outline:3px solid #7C5CFF;outline-offset:2px}
+</style></head><body><div id="root"></div>
+<script>
+// ---- i18n: key -> [Arabic, English]
+const T={
+ search:["ابحث عن كورس...","Search courses..."],login:["وضع المدرس","Teacher mode"],stu:["وضع الطالب","Student mode"],
+ h1:["مية مية: هدفك الدرجة النهائية.","MEYA MEYA: your goal is the full mark."],h2:["اتعلم • اتدرب • اقفلها","Learn • Practice • Nail it"],
+ all:["كل الكورسات","All courses"],none:["لا توجد كورسات مطابقة.","No matching courses."],les:["درس","lessons"],
+ back:["← رجوع","← Back"],novid:["لا يوجد فيديو لهذا الدرس بعد.","No video for this lesson yet."],
+ done:["تم إكمال الدرس","Mark complete"],prog:["التقدم","Progress"],
+ add:["إضافة درس","Add a lesson"],ttl:["عنوان الدرس","Lesson title"],vid:["ملف الفيديو","Video file"],
+ save:["رفع الدرس","Upload lesson"],newc:["+ كورس جديد","+ New course"],cname:["اسم الكورس","Course name"],
+ need:["اكتب العنوان واختر فيديو.","Enter a title and choose a video."],
+ hint:["الفيديوهات تُحفظ مؤقتاً في المتصفح فقط.","Videos are kept in the browser only for now."]
+};
+// ---- DATA (mock; replace with API calls later)
+let C=[
+ {id:1,e:"⚡",c:"#142B50",n:["الفيزياء: الكهرباء","Physics: Electricity"],t:["أ. محمد سمير","Mr. Mohamed Samir"],L:[{t:["قانون أوم","Ohm's law"]},{t:["دوائر التوالي","Series circuits"]},{t:["حل واجب 1","Homework 1 solution"]}]},
+ {id:2,e:"⚗️",c:"#0056D2",n:["الكيمياء العضوية","Organic chemistry"],t:["د. هدى فؤاد","Dr. Hoda Fouad"],L:[{t:["الهيدروكربونات","Hydrocarbons"]},{t:["التسمية","Naming"]}]},
+ {id:3,e:"📖",c:"#7C5CFF",n:["النحو والصرف","Arabic grammar"],t:["أ. أحمد عادل","Mr. Ahmed Adel"],L:[{t:["الجملة الاسمية","Nominal sentence"]}]},
+ {id:4,e:"🔤",c:"#0B7A75",n:["اللغة الإنجليزية","English"],t:["أ. منى الشريف","Ms. Mona El-Sherif"],L:[{t:["Tenses","Tenses"]}]}
+];
+// ---- state
+const S={lang:"ar",teacher:false,view:"home",cid:0,li:0,q:"",done:{}};
+try{S.lang=localStorage.getItem("mm_lang")||"ar"}catch(e){}
+const L=a=>a[S.lang=="ar"?0:1],t=k=>L(T[k]);
+const course=()=>C.find(c=>c.id==S.cid);
+// ---- actions
+function setLang(){S.lang=S.lang=="ar"?"en":"ar";try{localStorage.setItem("mm_lang",S.lang)}catch(e){}draw()}
+function open(id){S.view="course";S.cid=id;S.li=0;draw()}
+function addLesson(){const ti=document.getElementById("lt").value.trim(),f=document.getElementById("lf").files[0];
+ if(!ti||!f){alert(t("need"));return}
+ // TODO backend: upload f to storage here, then store the returned URL
+ course().L.push({t:[ti,ti],src:URL.createObjectURL(f)});S.li=course().L.length-1;draw()}
+function addCourse(){const n=prompt(t("cname"));if(!n)return;C.push({id:Date.now(),e:"🎓",c:"#142B50",n:[n,n],t:["أنت","You"],L:[]});draw()}
+// ---- views
+function home(){const q=S.q.toLowerCase(),l=C.filter(c=>(c.n.join(" ")+c.t.join(" ")).toLowerCase().includes(q));
+ return `<div class="hero"><h1>${t("h1")}</h1><p>${t("h2")}</p></div><div class="wrap"><div style="display:flex;justify-content:space-between;align-items:center"><h2>${t("all")}</h2>${S.teacher?`<button class="btn" onclick="addCourse()">${t("newc")}</button>`:""}</div>
+ <div class="grid">${l.map(c=>`<div class="card" tabindex="0" onclick="open(${c.id})" onkeydown="if(event.key=='Enter')open(${c.id})"><div class="img" style="background:${c.c}">${c.e}</div><div class="b"><h3>${L(c.n)}</h3><div class="mu">${L(c.t)} · ${c.L.length} ${t("les")}</div></div></div>`).join("")||`<div class="empty">${t("none")}</div>`}</div></div>`}
+function coursePage(){const c=course(),l=c.L[S.li],dn=c.L.filter((x,i)=>S.done[c.id+"-"+i]).length,p=c.L.length?Math.round(dn/c.L.length*100):0;
+ return `<div class="wrap"><button class="btn o s" onclick="S.view='home';draw()">${t("back")}</button><h2>${L(c.n)}</h2><div class="mu">${L(c.t)}</div>
+ <div class="course" style="margin-top:12px"><div>${l?(l.src?`<video id="v" src="${l.src}" controls></video>`:`<div class="ph">${t("novid")}</div>`):`<div class="ph">${t("novid")}</div>`}
+ ${l?`<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><h3>${L(l.t)}</h3><button class="btn s" onclick="S.done['${c.id}-${S.li}']=1;draw()">${t("done")}</button></div>`:""}
+ ${S.teacher?`<div class="up"><b>${t("add")}</b><input id="lt" placeholder="${t("ttl")}"><input id="lf" type="file" accept="video/*" aria-label="${t("vid")}"><button class="btn" onclick="addLesson()">${t("save")}</button><div class="mu">${t("hint")}</div></div>`:""}</div>
+ <aside class="side"><b>${t("prog")}: ${p}%</b><div class="bar"><i style="width:${p}%"></i></div>${c.L.map((x,i)=>`<div class="les ${i==S.li?"on":""}" onclick="S.li=${i};draw()">${S.done[c.id+"-"+i]?"✅":"▶️"} ${L(x.t)}</div>`).join("")}</aside></div></div>`}
+function draw(){const h=document.documentElement;h.lang=S.lang;h.dir=S.lang=="ar"?"rtl":"ltr";
+ const keep=document.activeElement&&document.activeElement.id=="q";
+ document.getElementById("root").innerHTML=`<nav><div class="logo" onclick="S.view='home';draw()">مية<b>مية</b></div><input id="q" type="search" placeholder="${t("search")}" value="${S.q}" oninput="S.q=this.value;S.view='home';draw()"><button class="btn o s" onclick="setLang()">${S.lang=="ar"?"English":"العربية"}</button><button class="btn s" onclick="S.teacher=!S.teacher;draw()">${S.teacher?t("stu"):t("login")}</button></nav>${S.view=="home"?home():coursePage()}`;
+ if(keep){const i=document.getElementById("q");i.focus();i.setSelectionRange(S.q.length,S.q.length)}}
+draw();
+</script></body></html>

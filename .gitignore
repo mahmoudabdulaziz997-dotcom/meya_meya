@@ -1,0 +1,27 @@
+# Local secrets and environment files
+.env
+backend/.env
+backend/.env.*
+!.env.example
+!backend/.env.example
+
+# Python environments and generated files
+backend/venv/
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+*.log
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local uploads and temporary runtime data
+uploads/
+tmp/
+temp/

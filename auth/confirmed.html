@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>تأكيد البريد الإلكتروني | مية مية</title>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --navy: #142B50;
+      --blue: #2F6BFF;
+      --sky: #E6EEFF;
+      --pur: #7C5CFF;
+      --bg: #F5F7FB;
+      --card: #fff;
+      --tx: #142B50;
+      --mu: #64748B;
+      --bd: #E2E8F0;
+      --ok: #16A34A;
+      --bad: #DC2626;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--tx);
+      font-family: Cairo, Inter, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .top {
+      background: var(--navy);
+      color: #fff;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      font-weight: 800;
+      font-size: 22px;
+      cursor: pointer;
+    }
+    .brand small {
+      font-weight: 400;
+      font-size: 13px;
+      opacity: 0.7;
+      margin-inline-start: 8px;
+    }
+    .btn {
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 20px;
+      background: var(--blue);
+      color: #fff;
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 15px;
+      text-decoration: none;
+      display: inline-block;
+      text-align: center;
+      transition: background 0.2s, transform 0.1s;
+    }
+    .btn:hover { background: #1E56DB; transform: translateY(-1px); }
+    .btn.g { background: transparent; border: 1.5px solid currentColor; color: #fff; }
+    .wrap {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--bd);
+      border-radius: 20px;
+      padding: 36px 28px;
+      max-width: 480px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 8px 30px rgba(20, 43, 80, 0.08);
+    }
+    .icon {
+      font-size: 56px;
+      line-height: 1;
+      margin-bottom: 16px;
+    }
+    h1 {
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--navy);
+      margin-bottom: 12px;
+    }
+    p {
+      color: var(--mu);
+      font-size: 15px;
+      line-height: 1.7;
+      margin-bottom: 24px;
+    }
+    .btn-submit {
+      width: 100%;
+      padding: 14px;
+      font-size: 16px;
+    }
+    .footer {
+      text-align: center;
+      padding: 16px;
+      color: var(--mu);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand" onclick="window.location.href='/index.html'">مية مية<small>MEYA MEYA</small></div>
+    <button class="btn g" onclick="toggleLang()" id="langBtn">English</button>
+  </div>
+
+  <div class="wrap">
+    <div class="card" id="statusCard">
+      <div class="icon" id="statusIcon">⏳</div>
+      <h1 id="statusTitle">جاري التحقق من الحساب...</h1>
+      <p id="statusDesc">يرجى الانتظار لحظات ريثما يتم التحقق من رابط التأكيد.</p>
+      <a href="/index.html#login" class="btn btn-submit" id="actionBtn" style="display:none">تسجيل الدخول</a>
+    </div>
+  </div>
+
+  <div class="footer">
+    منصة مية مية التعليمية © 2026 · Meya Meya Educational Platform
+  </div>
+
+  <script>
+    let curLang = 'ar';
+
+    function toggleLang() {
+      curLang = curLang === 'ar' ? 'en' : 'ar';
+      document.documentElement.lang = curLang;
+      document.documentElement.dir = curLang === 'ar' ? 'rtl' : 'ltr';
+      document.getElementById('langBtn').textContent = curLang === 'ar' ? 'English' : 'العربية';
+      updateUI();
+    }
+
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    const fullParams = (hash.replace(/^#/, '&') + '&' + search.replace(/^\\?/, '&'));
+
+    function getParam(name) {
+      const match = fullParams.match(new RegExp('[&?]' + name + '=([^&]*)'));
+      return match ? decodeURIComponent(match[1].replace(/\\+/g, ' ')) : null;
+    }
+
+    const hasError = getParam('error') || getParam('error_code');
+    const errorDesc = getParam('error_description') || getParam('error');
+    const accessToken = getParam('access_token');
+    const refreshToken = getParam('refresh_token');
+
+    if (accessToken) {
+      try {
+        localStorage.setItem('sb-aiaidquebhettcqjrzlb-auth-token', JSON.stringify({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+          expires_at: Math.floor(Date.now() / 1000) + 3600
+        }));
+      } catch (e) {}
+    }
+
+    let isSuccess = !hasError;
+
+    function updateUI() {
+      const icon = document.getElementById('statusIcon');
+      const title = document.getElementById('statusTitle');
+      const desc = document.getElementById('statusDesc');
+      const btn = document.getElementById('actionBtn');
+
+      if (isSuccess) {
+        icon.textContent = '✅';
+        icon.style.color = 'var(--ok)';
+        title.textContent = curLang === 'ar' ? 'تم تأكيد بريدك الإلكتروني بنجاح!' : 'Email Verified Successfully!';
+        desc.textContent = curLang === 'ar'
+          ? 'أهلاً بك في منصة مية مية! تم تفعيل حسابك بنجاح. يمكنك الآن تسجيل الدخول ومتابعة دراستك.'
+          : 'Welcome to Meya Meya! Your account has been verified successfully. You can now sign in and start learning.';
+        btn.textContent = curLang === 'ar' ? 'الذهاب لتسجيل الدخول' : 'Go to Sign In';
+        btn.href = '/index.html#login';
+        btn.style.display = 'inline-block';
+      } else {
+        icon.textContent = '❌';
+        icon.style.color = 'var(--bad)';
+        title.textContent = curLang === 'ar' ? 'فشل تأكيد البريد الإلكتروني' : 'Email Verification Failed';
+        desc.textContent = curLang === 'ar'
+          ? (errorDesc ? ('خطأ: ' + errorDesc) : 'رابط التأكيد منتهي الصلاحية أو غير صالح. يرجى طلب رابط جديد.')
+          : (errorDesc ? ('Error: ' + errorDesc) : 'The verification link has expired or is invalid. Please request a new confirmation link.');
+        btn.textContent = curLang === 'ar' ? 'إعادة طلب رابط التأكيد' : 'Resend Verification Email';
+        btn.href = '/index.html#verify_email';
+        btn.style.display = 'inline-block';
+      }
+    }
+
+    setTimeout(updateUI, 100);
+  </script>
+</body>
+</html>
