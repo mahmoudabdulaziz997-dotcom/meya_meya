@@ -1,0 +1,8 @@
+# Meya Meya production Supabase configuration.
+# The project ID is public; secrets remain in Supabase/Render environment settings.
+
+[db.migrations]
+enabled = true
+
+[remotes.production]
+project_id = "aiaidquebhettcqjrzlb"
