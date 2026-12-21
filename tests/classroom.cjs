@@ -1,0 +1,31 @@
+const {PGlite}=require('@electric-sql/pglite'),fs=require('fs');
+(async()=>{
+const db=new PGlite(), run=s=>db.exec(s);
+await run(`create role anon;create role authenticated;create schema auth;create schema storage;
+create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,email_confirmed_at timestamptz);
+create function auth.uid() returns uuid language sql as $$select current_setting('test.uid')::uuid$$;
+create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+create table storage.objects(bucket_id text,name text);alter table storage.objects enable row level security;
+grant usage on schema auth,storage to authenticated;grant insert,select on storage.objects to authenticated;`);
+for(let f of fs.readdirSync('supabase/migrations').sort())await run(fs.readFileSync('supabase/migrations/'+f,'utf8'));
+const id=n=>"'00000000-0000-0000-0000-00000000000"+n+"'",as=n=>run("reset role;set role authenticated;set test.uid="+id(n));
+await run([1,2,3,4].map(n=>`insert into auth.users values(${id(n)},'${n}@e.com','{"role":"${n===1?'teacher':n===3?'parent':'student'}","guardian_name":"P","guardian_email":"3@e.com","guardian_phone":"010"}',now());`).join(''));
+async function count(q,n){if((await db.query(q)).rows.length!==n)throw Error(q)}
+await count("select * from profiles where role='teacher'",0);
+await run(`update profiles set role='teacher' where id=${id(1)};`);
+await as(1);await run(`insert into courses(id,teacher_id,title) values(${id(5)},auth.uid(),'ICT');select enroll_student(${id(5)},'2@e.com');insert into assignments(id,course_id,title) values(${id(6)},${id(5)},'work');insert into exams(id,course_id,title) values(${id(7)},${id(5)},'exam');insert into grades(student_id,course_id,exam_id,score,max_score,graded_by) values(${id(2)},${id(5)},${id(7)},90,100,auth.uid());insert into weekly_evaluations values(${id(5)},${id(2)},'2026-12-21',80,90,'great');`);
+await run(`insert into lessons(id,course_id,title) values(${id(8)},${id(5)},'lesson');insert into materials(lesson_id,title) values(${id(8)},'reading');insert into announcements(course_id,title,author_id) values(${id(5)},'news',auth.uid());`);
+await as(3);await run('select link_guardian()');
+await as(2);await count('select * from materials',1);await run(`insert into student_progress(student_id,lesson_id,completed) values(auth.uid(),${id(8)},true); insert into storage.objects values('homework',auth.uid()::text||'/'||${id(6)}||'/a.pdf'); insert into submissions(assignment_id,student_id,attachment_file_id) select ${id(6)},auth.uid(),name from storage.objects;`);
+await count("update submissions set score=100 returning *",0);
+await as(1);await count("update submissions set score=80 returning *",1);
+for(let n of [3,4]){await as(n);for(let t of ['courses','assignments','grades','weekly_evaluations','submissions','storage.objects','student_progress','announcements'])await count('select * from '+t,n===3?1:0)}
+await count('select * from materials',0);
+await as(2);
+async function denied(q){try{await run(q)}catch(e){if(e.code==='42501')return;throw e}throw Error('Expected denial: '+q)}
+await denied("update profiles set role='teacher'");
+await denied("insert into courses(teacher_id,title) values(auth.uid(),'invalid')");
+await denied("update submissions set submitted_at=now()");
+await as(1);await denied("update submissions set score=101");
+console.log('PASS')
+})().catch(e=>{console.error(e.message,e.where,e.position);process.exitCode=1})

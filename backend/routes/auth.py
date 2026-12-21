@@ -1,3 +1,4 @@
+import requests
 import os
 import time
 import re
@@ -17,27 +18,16 @@ COOLDOWN_SECONDS = 60
 _resend_cooldowns = {}
 
 
-def get_app_base_url() -> str:
-    """
-    Get the base application URL.
-    1. Reads APP_BASE_URL from environment (.env).
-    2. If APP_BASE_URL is default localhost but request arrived from a mobile / LAN host (e.g. 10.0.0.104:5000),
-       it dynamically uses that LAN address so mobile confirmation links never break!
-    """
-    env_base = os.getenv("APP_BASE_URL", "http://localhost:5000").rstrip("/")
-    if request and request.host:
-        host = request.host
-        # If accessed from mobile or LAN (not 127.0.0.1 / localhost)
-        if "localhost" not in host and "127.0.0.1" not in host:
-            scheme = request.headers.get("X-Forwarded-Proto", request.scheme)
-            return f"{scheme}://{host}"
-    return env_base
+def get_app_base_url():
+    return (os.getenv("APP_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "http://localhost:5000").rstrip("/")
 
 
-def get_email_redirect_url() -> str:
-    """Return the email confirmation redirect URL targeting /auth/confirmed."""
-    base = get_app_base_url()
-    return f"{base}/auth/confirmed"
+def get_email_redirect_url():
+    return get_app_base_url() + "/?confirmed=1"
+
+
+def profile_role(user, token):
+    return get_authenticated_client(token).table("profiles").select("role").eq("id", user.id).single().execute().data["role"]
 
 
 def token_required(f):
@@ -60,7 +50,7 @@ def token_required(f):
 
         try:
             user_response = supabase.auth.get_user(token)
-            if not user_response or not user_response.user:
+            if not user_response or not user_response.user or not user_response.user.email_confirmed_at:
                 return jsonify({
                     "error": "UNAUTHORIZED",
                     "message": "Invalid or expired session token",
@@ -71,7 +61,7 @@ def token_required(f):
         except Exception as e:
             return jsonify({
                 "error": "UNAUTHORIZED",
-                "message": str(e),
+                "message": "Request failed",
                 "message_ar": "جلسة الدخول غير صالحة"
             }), 401
 
@@ -108,9 +98,9 @@ def signup():
     guardian_phone = data.get("guardian_phone", "").strip()
     teacher_code = data.get("teacher_code", "")
 
-    if role not in ("student", "teacher"):
+    if role not in ("student", "teacher", "parent"):
         return jsonify({"error": "VALIDATION_ERROR", "message": "Choose either student or teacher"}), 400
-    if role == "teacher" and teacher_code != os.getenv("TEACHER_SIGNUP_CODE", ""):
+    if role == "teacher" and (not teacher_code or teacher_code != os.getenv("TEACHER_SIGNUP_CODE")):
         return jsonify({"error": "TEACHER_APPROVAL_REQUIRED", "message": "A valid teacher signup code is required", "message_ar": "يلزم كود تسجيل المدرسين"}), 403
     if role == "student":
         if len(guardian_name) < 3 or not guardian_phone:
@@ -204,7 +194,7 @@ def signup():
             }), 409
         return jsonify({
             "error": "AUTH_ERROR",
-            "message": err_msg,
+            "message": "Authentication failed",
             "message_ar": "حدث خطأ أثناء إنشاء الحساب. حاول مرة أخرى."
         }), 400
 
@@ -244,7 +234,7 @@ def login():
             }), 403
 
         user_meta = user.user_metadata or {}
-        role = user_meta.get("role", "student")
+        role = profile_role(user, session.access_token)
         full_name = user_meta.get("full_name") or email.split("@")[0]
 
         return jsonify({
@@ -280,19 +270,21 @@ def login():
             }), 403
         return jsonify({
             "error": "AUTH_ERROR",
-            "message": err_msg,
+            "message": "Authentication failed",
             "message_ar": "حدث خطأ أثناء تسجيل الدخول. حاول مرة أخرى."
         }), 400
 
 
 @auth_bp.route("/logout", methods=["POST"])
+@token_required
 def logout():
     """
     Sign out user from Supabase session.
     """
     supabase = get_supabase_client()
     try:
-        supabase.auth.sign_out()
+        requests.post(os.environ["SUPABASE_URL"].rstrip("/") + "/auth/v1/logout?scope=local",
+                      headers={"Authorization":"Bearer "+request.access_token, "apikey":os.environ["SUPABASE_PUBLISHABLE_KEY"]}, timeout=15).raise_for_status()
         return jsonify({
             "success": True,
             "message": "Signed out successfully",
@@ -301,7 +293,7 @@ def logout():
     except Exception as e:
         return jsonify({
             "error": "LOGOUT_ERROR",
-            "message": str(e),
+            "message": "Request failed",
             "message_ar": "حدث خطأ أثناء تسجيل الخروج"
         }), 500
 
@@ -394,7 +386,7 @@ def resend_verification():
 
         return jsonify({
             "error": "RESEND_FAILED",
-            "message": f"Could not resend email: {err_msg}",
+            "message": "Could not resend email",
             "message_ar": "تعذر إعادة إرسال رابط التأكيد حالياً. يرجى المحاولة بعد قليل."
         }), 400
 
@@ -416,7 +408,7 @@ def forgot_password():
 
     supabase = get_supabase_client()
     base_url = get_app_base_url()
-    reset_redirect_url = f"{base_url}/meya-meya.html#reset_password"
+    reset_redirect_url = f"{base_url}/?recover=1"
 
     try:
         supabase.auth.reset_password_for_email(
@@ -431,7 +423,7 @@ def forgot_password():
     except Exception as e:
         return jsonify({
             "error": "RESET_REQUEST_ERROR",
-            "message": str(e),
+            "message": "Request failed",
             "message_ar": "حدث خطأ أثناء طلب استعادة كلمة المرور."
         }), 400
 
@@ -463,7 +455,9 @@ def reset_password():
 
     supabase = get_supabase_client()
     try:
-        supabase.auth.update_user({"password": password})
+        requests.put(os.environ["SUPABASE_URL"].rstrip("/") + "/auth/v1/user",
+                     headers={"Authorization": "Bearer " + request.access_token, "apikey": os.environ["SUPABASE_PUBLISHABLE_KEY"]},
+                     json={"password": password}, timeout=15).raise_for_status()
         return jsonify({
             "success": True,
             "message": "Password updated successfully",
@@ -472,7 +466,7 @@ def reset_password():
     except Exception as e:
         return jsonify({
             "error": "PASSWORD_UPDATE_ERROR",
-            "message": str(e),
+            "message": "Request failed",
             "message_ar": "حدث خطأ أثناء تحديث كلمة المرور."
         }), 400
 
@@ -491,7 +485,7 @@ def get_current_user():
             "id": user.id,
             "email": user.email,
             "full_name": user_meta.get("full_name", ""),
-            "role": user_meta.get("role", "student"),
+            "role": profile_role(user, request.access_token),
             "email_confirmed_at": getattr(user, "email_confirmed_at", None),
             "created_at": user.created_at,
             "last_sign_in_at": user.last_sign_in_at

@@ -27,7 +27,7 @@ def get_profile():
                 "id": user.id,
                 "email": user.email,
                 "full_name": meta.get("full_name", ""),
-                "role": meta.get("role", "student"),
+                "role": "student",
                 "created_at": user.created_at
             }
 
@@ -45,7 +45,7 @@ def get_profile():
                 "id": user.id,
                 "email": user.email,
                 "full_name": meta.get("full_name", ""),
-                "role": meta.get("role", "student"),
+                "role": "student",
                 "created_at": user.created_at
             },
             "notice": "Profiles table queried with RLS fallback"
@@ -84,12 +84,6 @@ def update_profile():
             "full_name": new_name
         }).eq("id", user.id).execute()
 
-        # Also update user metadata in Supabase Auth
-        supabase = get_supabase_client()
-        supabase.auth.update_user({
-            "data": {"full_name": new_name}
-        })
-
         return jsonify({
             "success": True,
             "message": "Profile updated successfully",
@@ -99,5 +93,5 @@ def update_profile():
     except Exception as e:
         return jsonify({
             "error": "UPDATE_FAILED",
-            "message": str(e)
+            "message": "Profile unavailable"
         }), 400

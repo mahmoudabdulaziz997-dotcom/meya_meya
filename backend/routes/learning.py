@@ -57,7 +57,7 @@ def course_lessons(course_id):
 def lesson(lesson_id):
     client, _ = client_and_role()
     result = client.table("lessons").select("*, courses(*)").eq("id", lesson_id).maybe_single().execute()
-    if not result.data:
+    if not result or not result.data:
         return jsonify({"error": "NOT_FOUND", "message": "Lesson not found"}), 404
     item = result.data
     item["video_url"] = drive_preview(item.get("video_file_id")) if item.get("video_provider") == "google_drive" else None
@@ -101,10 +101,10 @@ def child_summary(child_id):
     client, role = client_and_role()
     if role == "parent":
         link = client.table("parent_children").select("child_id").eq("parent_id", request.current_user.id).eq("child_id", child_id).maybe_single().execute()
-        if not link.data:
+        if not link or not link.data:
             return jsonify({"error": "FORBIDDEN", "message": "This child is not linked to your account"}), 403
     profile = client.table("profiles").select("id,full_name,email,role").eq("id", child_id).maybe_single().execute()
-    if not profile.data:
+    if not profile or not profile.data:
         return jsonify({"error": "NOT_FOUND", "message": "Student not found"}), 404
     grades = client.table("grades").select("*").eq("student_id", child_id).order("created_at", desc=True).execute()
     progress = client.table("student_progress").select("*").eq("student_id", child_id).order("updated_at", desc=True).execute()

@@ -25,6 +25,7 @@ def configured_origins():
 
 def create_app():
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 4194304
     app.logger.setLevel(logging.INFO)
 
     # Configure CORS for frontend access
@@ -44,12 +45,23 @@ def create_app():
 
     @app.before_request
     def attach_request_id():
-        request.request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+        request.request_id = str(uuid.uuid4())
 
     @app.after_request
     def add_request_id(response):
         response.headers["X-Request-ID"] = request.request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.get("/api/config")
+    def public_config():
+        if not os.environ["SUPABASE_PUBLISHABLE_KEY"].startswith("sb_publishable_"):
+            return jsonify(error="Invalid public configuration"), 503
+        return jsonify(url=os.environ["SUPABASE_URL"], key=os.environ["SUPABASE_PUBLISHABLE_KEY"])
 
     # Dedicated email confirmation success page: /auth/confirmed
     @app.route("/auth/confirmed", methods=["GET"])
@@ -112,6 +124,7 @@ def create_app():
 
     @app.errorhandler(500)
     def internal_error(e):
+        app.logger.error("Request failed id=%s endpoint=%s", request.request_id, request.endpoint)
         return jsonify({"error": "SERVER_ERROR", "message": "An internal server error occurred"}), 500
 
     return app

@@ -33,40 +33,10 @@
   }
 
   function getFlaskApiUrl() {
-    if (typeof window !== 'undefined') {
-      if (window.__ENV__?.VITE_API_URL) return window.__ENV__.VITE_API_URL.replace(/\/$/, '');
-      const configuredApi = localStorage.getItem('VITE_API_URL');
-      if (configuredApi && configuredApi.trim()) return configuredApi.trim().replace(/\/$/, '');
-      const stored = localStorage.getItem('FLASK_API_URL');
-      if (stored && stored.trim()) return stored.trim();
-      if (window.location.protocol.startsWith('http') && window.location.port === '5001') {
-        return `${window.location.origin}/api`;
-      }
-      if (window.location.protocol.startsWith('http') && !['localhost', '127.0.0.1'].includes(window.location.hostname) && !['5173', '5500'].includes(window.location.port)) {
-        return `${window.location.origin}/api`;
-      }
-      // If page is accessed via LAN IP on mobile (e.g. 10.0.0.104:5173), adapt Flask API to that IP
-      const host = window.location.hostname;
-      if (host && host !== 'localhost' && host !== '127.0.0.1') {
-        return `http://${host}:5000/api`;
-      }
-    }
-    return DEFAULT_FLASK_API;
+    return location.protocol.startsWith('http') ? location.origin + '/api' : DEFAULT_FLASK_API;
   }
-
   function getMobileFriendlyRedirectUrl() {
-    if (typeof window !== 'undefined') {
-      if (window.location.protocol.startsWith('http') && window.location.port === '5001') {
-        return `${window.location.origin}/auth/confirmed`;
-      }
-      const host = window.location.hostname;
-      // If currently on LAN or custom domain
-      if (host && host !== 'localhost' && host !== '127.0.0.1') {
-        return `${window.location.protocol}//${host}:5000/auth/confirmed`;
-      }
-    }
-    // Default to LAN IP so confirmation link works when opened on Android phones
-    return `http://${DEFAULT_MOBILE_LAN_IP}:5000/auth/confirmed`;
+    return location.origin + '/?confirmed=1';
   }
 
   function validateConfig() {
@@ -215,7 +185,7 @@
     alreadyConfirmed: ['تم تأكيد هذا البريد الإلكتروني بالفعل! يمكنك تسجيل الدخول مباشرة.', 'This email is already verified. You can sign in directly.'],
     sessionExpired: ['انتهت جلستك. يرجى تسجيل الدخول مجدداً.', 'Your session has expired. Please sign in again.'],
     unknownError: ['حدث خطأ غير متوقع. يرجى المحاولة مرة أخرى.', 'An unexpected error occurred. Please try again.'],
-    supabaseNotConfigured: ['لم يتم تكوين الاتصال بقاعدة بيانات Supabase. اضغط ⚙️ بالأعلى لإدخال المفاتيح.', 'Supabase connection not configured. Click ⚙️ above to enter your project keys.'],
+    supabaseNotConfigured: ['الخدمة غير متاحة حالياً','Service temporarily unavailable'],
     loading: ['جاري التحميل...', 'Loading...'],
     success: ['تم بنجاح', 'Success'],
     error: ['خطأ', 'Error'],
@@ -366,49 +336,15 @@
       const resData = await flaskRes.json().catch(() => ({}));
 
       if (flaskRes.status === 200 || flaskRes.status === 201) {
+        if (resData.session?.access_token) await getSupabase().auth.setSession(resData.session);
         return { data: resData, error: null };
       } else if (flaskRes.status === 409) {
         return { data: null, error: { message: 'emailAlreadyRegistered', serverMsgAr: resData.message_ar, serverMsg: resData.message } };
       } else if (flaskRes.status === 400) {
         return { data: null, error: mapAuthError(resData) };
       }
-    } catch (flaskErr) {
-      console.log('Flask backend endpoint not reachable, using direct Supabase client fallback...');
-    }
-
-    // 2. Direct Supabase Fallback (uses mobile-friendly redirect URL)
-    const supabase = getSupabase();
-    if (!supabase) return { data: null, error: { message: 'supabaseNotConfigured' } };
-
-    const redirectUrl = getMobileFriendlyRedirectUrl();
-
-    try {
-      const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: {
-          data: {
-            full_name: cleanName,
-            // Direct fallback is intentionally student-only. Teacher accounts must
-            // pass the server-side teacher signup code through Flask.
-            role: 'student',
-            requested_role: role,
-            guardian_name: profile.guardianName || '',
-            guardian_email: profile.guardianEmail || '',
-            guardian_phone: profile.guardianPhone || '',
-          },
-          emailRedirectTo: redirectUrl,
-        }
-      });
-
-      if (error) return { data: null, error: mapAuthError(error) };
-      if (data.user && !data.session) {
-        return { data: { user: data.user, needs_verification: true }, error: null };
-      }
-      return { data, error: null };
-    } catch (e) {
-      return { data: null, error: { message: 'networkError', original: e } };
-    }
+      return { data:null, error:{ message:'networkError', serverMsgAr:resData.message_ar, serverMsg:resData.message } };
+    } catch { return {data:null,error:{message:'networkError'}}; }
   }
 
   async function signIn(email, password) {
@@ -463,9 +399,7 @@
   }
 
   async function signOut() {
-    try {
-      await fetch(`${getFlaskApiUrl()}/auth/logout`, { method: 'POST' });
-    } catch (e) {}
+
 
     const supabase = getSupabase();
     if (!supabase) return { error: null };
@@ -499,7 +433,7 @@
       const { data, error } = await supabase.auth.resetPasswordForEmail(
         cleanEmail,
         {
-          redirectTo: `${window.location.origin}/meya-meya.html#reset_password`,
+          redirectTo: `${window.location.origin}/?recover=1`,
         }
       );
       if (error) return { data: null, error: mapAuthError(error) };
@@ -702,7 +636,7 @@
   function alertBox(message, type, lang) {
     if (!message) return '';
     const icon = type === 'error' ? '⚠️' : type === 'success' ? '✅' : 'ℹ️';
-    return `<div class="auth-alert auth-alert-${type}" role="alert">${icon} ${message}</div>`;
+    return `<div class="auth-alert auth-alert-${type}" role="alert">${icon} ${escapeHtml(message)}</div>`;
   }
 
   function configWarning(lang) {
@@ -778,7 +712,7 @@
     return `
       <div class="card auth">
         <div class="auth-header">
-          <div class="auth-logo">مية مية</div>
+          <img src="/css/mark.svg" width="58" alt="مية مية">
           <h2>${authT('signUpTitle', lang)}</h2>
         </div>
         ${configWarning(lang)}
@@ -791,13 +725,14 @@
             <select id="signup-role" onchange="window._authInput('signup-role', this.value)" ${formState.isSubmitting ? 'disabled' : ''}>
               <option value="student" ${s.role === 'student' ? 'selected' : ''}>${authT('studentAccount', lang)}</option>
               <option value="teacher" ${s.role === 'teacher' ? 'selected' : ''}>${authT('teacherAccount', lang)}</option>
+              <option value="parent" ${s.role==='parent'?'selected':''}>${lang==='ar'?'ولي أمر':'Parent'}</option>
             </select>
           </div>
           ${s.role === 'student' ? `
             ${inputField('signup-guardian-name', authT('guardianName', lang), 'text', s.guardianName, e.guardianName, lang, { autocomplete: 'name' })}
             ${inputField('signup-guardian-email', authT('guardianEmail', lang), 'email', s.guardianEmail, e.guardianEmail, lang, { autocomplete: 'email' })}
             ${inputField('signup-guardian-phone', authT('guardianPhone', lang), 'tel', s.guardianPhone, e.guardianPhone, lang, { autocomplete: 'tel' })}
-          ` : inputField('signup-teacher-code', authT('teacherCode', lang), 'password', s.teacherCode, e.teacherCode, lang, { autocomplete: 'off' })}
+          ` : s.role !== 'teacher' ? '' : inputField('signup-teacher-code', authT('teacherCode', lang), 'password', s.teacherCode, e.teacherCode, lang, { autocomplete: 'off' })}
           ${inputField('signup-email', authT('emailAddress', lang), 'email', s.email, e.email, lang, { autocomplete: 'email' })}
           ${inputField('signup-password', authT('password', lang), s.showPassword ? 'text' : 'password', s.password, e.password, lang, {
             autocomplete: 'new-password',
@@ -831,7 +766,7 @@
     return `
       <div class="card auth">
         <div class="auth-header">
-          <div class="auth-logo">مية مية</div>
+          <img src="/css/mark.svg" width="58" alt="مية مية">
           <h2>${authT('loginTitle', lang)}</h2>
         </div>
         ${configWarning(lang)}
@@ -846,24 +781,14 @@
             isVisible: s.showPassword
           })}
           <div class="auth-options">
-            <label class="auth-checkbox">
-              <input type="checkbox" ${s.rememberMe ? 'checked' : ''} onchange="window._authInput('login-remember', this.checked)">
-              <span>${authT('rememberMe', lang)}</span>
-            </label>
+
             <a href="#" onclick="window._authNav('forgot');return false" class="auth-link">${authT('forgotPassword', lang)}</a>
           </div>
           <button type="submit" class="btn auth-submit" ${formState.isSubmitting ? 'disabled' : ''}>
             ${formState.isSubmitting ? `<span class="auth-spinner"></span> ${authT('loggingIn', lang)}` : authT('loginButton', lang)}
           </button>
         </form>
-        <hr style="margin:20px 0;border:0;border-top:1px solid var(--bd)">
-        <div class="mu" style="font-size:13px;margin-bottom:8px">${lang==='ar'?'أو ادخل بوضع تجريبي سريع (Demo):':'Or quick demo mode:'}</div>
-        <div class="row" style="justify-content:flex-start;gap:6px">
-          <button class="btn g s" style="color:var(--blue)" onclick="window._loginDemo('student')">${lang==='ar'?'طالب تجريبي':'Demo Student'}</button>
-          <button class="btn g s" style="color:var(--blue)" onclick="window._loginDemo('teacher')">${lang==='ar'?'مدرس تجريبي':'Demo Teacher'}</button>
-          <button class="btn g s" style="color:var(--blue)" onclick="window._loginDemo('admin')">${lang==='ar'?'مدير تجريبي':'Demo Admin'}</button>
-        </div>
-        <div class="auth-footer">
+
           <span>${authT('noAccount', lang)}</span>
           <a href="#" onclick="window._authNav('regS');return false">${authT('signUp', lang)}</a>
         </div>
@@ -1130,7 +1055,7 @@
         if (!formState.signup.guardianName.trim()) errors.guardianName = 'fieldRequired';
         if (!formState.signup.guardianEmail.trim()) errors.guardianEmail = 'fieldRequired';
         if (!formState.signup.guardianPhone.trim()) errors.guardianPhone = 'fieldRequired';
-      } else if (!formState.signup.teacherCode.trim()) {
+      } else if (formState.signup.role === 'teacher' && !formState.signup.teacherCode.trim()) {
         errors.teacherCode = 'fieldRequired';
       }
       formState.errors = errors;

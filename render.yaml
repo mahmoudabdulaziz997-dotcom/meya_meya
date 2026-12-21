@@ -2,9 +2,10 @@ services:
   - type: web
     name: meya-meya
     runtime: python
-    rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 wsgi:app
+    plan: free
+    branch: master
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: gunicorn --chdir backend --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 wsgi:app
     healthCheckPath: /api/health
     envVars:
       - key: SUPABASE_URL

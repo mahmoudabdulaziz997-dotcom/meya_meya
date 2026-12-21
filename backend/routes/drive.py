@@ -1,3 +1,8 @@
+import base64
+import hashlib
+import json
+import re
+from cryptography.fernet import Fernet, InvalidToken
 import os
 from functools import wraps
 
@@ -46,13 +51,29 @@ def status():
     return jsonify({"success": True, "configured": configured, "provider": "google_drive", "resumable": True})
 
 
+def owned(lesson):
+    client, role = client_and_role()
+    rows = client.table("lessons").select("courses!inner(teacher_id)").eq("id", lesson).execute().data
+    return rows and (role == "admin" or rows[0]["courses"]["teacher_id"] == request.current_user.id)
+
+
+def cipher():
+    key = hashlib.sha256(os.environ["GOOGLE_DRIVE_CLIENT_SECRET"].encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
 @drive_bp.post("/upload-session")
 @token_required
 @teacher_or_admin
 def upload_session():
-    """Create a Google Drive resumable session; file bytes never pass through Flask."""
+    """Create a Google Drive resumable session; only return an encrypted, user-scoped handle."""
     data = request.get_json(silent=True) or {}
     name, mime_type, size = data.get("name"), data.get("mime_type"), data.get("size")
+    lesson = data.get("lesson_id")
+    if not lesson or not owned(lesson):
+        return jsonify(error="FORBIDDEN"), 403
+    if mime_type not in ("video/mp4","video/webm","application/pdf","image/png","image/jpeg"):
+        return jsonify(error="TYPE"), 400
     if not name or not mime_type or not isinstance(size, int) or size < 1:
         return jsonify({"error": "VALIDATION_ERROR", "message": "name, mime_type and positive size are required"}), 400
     try:
@@ -63,15 +84,44 @@ def upload_session():
             DRIVE_UPLOAD_URL,
             params={"uploadType": "resumable", "fields": "id,name,mimeType,size,webViewLink"},
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "X-Upload-Content-Type": mime_type, "X-Upload-Content-Length": str(size)},
-            json={"name": name, "mimeType": mime_type}, timeout=20
+            json={"name": name, "mimeType": mime_type, "appProperties": {"lesson": lesson, "teacher": request.current_user.id}}, timeout=20
         )
         response.raise_for_status()
         session_url = response.headers.get("Location")
         if not session_url:
             return jsonify({"error": "DRIVE_SESSION_ERROR", "message": "Google Drive did not return an upload session"}), 502
-        return jsonify({"success": True, "session_url": session_url, "chunk_size": 8 * 1024 * 1024})
-    except requests.RequestException as exc:
-        return jsonify({"error": "DRIVE_SESSION_ERROR", "message": str(exc)}), 502
+        payload = json.dumps([session_url, request.current_user.id, lesson, size, mime_type]).encode()
+        return jsonify(handle=cipher().encrypt(payload).decode(), chunk_size=4194304)
+    except requests.RequestException:
+        return jsonify(error="DRIVE_SESSION_ERROR"), 502
+
+
+@drive_bp.put("/chunk")
+@token_required
+@teacher_or_admin
+def chunk():
+    try:
+        payload = cipher().decrypt(request.headers.get("X-Upload", "").encode(), ttl=86400)
+        url, uid, lesson, size, mime = json.loads(payload)
+    except (InvalidToken, KeyError):
+        return jsonify(error="EXPIRED"), 400
+    if uid != request.current_user.id or not owned(lesson):
+        return jsonify(error="FORBIDDEN"), 403
+    start = request.args.get("start", type=int)
+    length = request.content_length or 0
+    if start is None or start < 0 or length > 4194304 or start + length > size:
+        return jsonify(error="RANGE"), 400
+    span = f"{start}-{start+length-1}" if length else "*"
+    try:
+        result = requests.put(url, headers={"Content-Range": f"bytes {span}/{size}", "Content-Type": mime},
+                              data=request.get_data(), timeout=65, allow_redirects=False)
+        if result.status_code == 308:
+            return jsonify(offset=int(result.headers.get("Range","-1").split("-")[-1])+1 if result.headers.get("Range") else 0)
+        if result.status_code in (200, 201):
+            return jsonify(file_id=result.json()["id"])
+    except requests.RequestException:
+        pass
+    return jsonify(error="RETRY"), 502
 
 
 @drive_bp.post("/register-file")
@@ -79,11 +129,27 @@ def upload_session():
 @teacher_or_admin
 def register_file():
     data = request.get_json(silent=True) or {}
-    if not data.get("lesson_id") or not data.get("file_id"):
-        return jsonify({"error": "VALIDATION_ERROR", "message": "lesson_id and file_id are required"}), 400
+    lesson, file_id = data.get("lesson_id"), data.get("file_id","")
+    if not lesson or not re.fullmatch(r"[\w-]+",file_id) or not owned(lesson):
+        return jsonify(error="FORBIDDEN"), 403
+    try:
+        response = requests.get("https://www.googleapis.com/drive/v3/files/"+file_id,
+            params={"fields":"name,mimeType,size,appProperties,permissions(type),trashed"},
+            headers={"Authorization":"Bearer "+access_token()}, timeout=20)
+        response.raise_for_status()
+        info = response.json()
+    except (requests.RequestException, TypeError):
+        return jsonify(error="DRIVE_METADATA"), 502
+    if (info.get("appProperties") != {"lesson":lesson,"teacher":request.current_user.id}
+            or info.get("trashed") or not info.get("permissions")
+            or any(p["type"]!="user" for p in info["permissions"])):
+        return jsonify(error="PRIVATE_FILE_REQUIRED"), 403
     client, _ = client_and_role()
-    fields = {"video_provider": "google_drive", "video_file_id": data["file_id"], "video_file_name": data.get("name"), "video_mime_type": data.get("mime_type"), "video_size_bytes": data.get("size")}
-    result = client.table("lessons").update(fields).eq("id", data["lesson_id"]).execute()
-    if not result.data:
-        return jsonify({"error": "NOT_FOUND", "message": "Lesson not found or not owned by this teacher"}), 404
-    return jsonify({"success": True, "lesson": result.data[0], "video_url": f"https://drive.google.com/file/d/{data['file_id']}/preview"})
+    mime = info["mimeType"]
+    if mime.startswith("video/"):
+        client.table("lessons").update(dict(video_provider="google_drive", video_file_id=file_id,
+            video_file_name=info["name"], video_mime_type=mime, video_size_bytes=info["size"])).eq("id",lesson).execute()
+    else:
+        client.table("materials").insert(dict(lesson_id=lesson,title=info["name"],kind="pdf" if mime=="application/pdf" else "image",
+            storage_file_id=file_id,storage_file_name=info["name"],mime_type=mime,size_bytes=info["size"])).execute()
+    return jsonify(success=True)

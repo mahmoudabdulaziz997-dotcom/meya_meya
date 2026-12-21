@@ -11,15 +11,9 @@ SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY")
 if not SUPABASE_URL or not SUPABASE_PUBLISHABLE_KEY:
     raise ValueError("Missing Supabase environment variables in backend/.env")
 
-# Initialize global Supabase Client
-supabase: Client = create_client(
-    SUPABASE_URL,
-    SUPABASE_PUBLISHABLE_KEY
-)
-
 def get_supabase_client() -> Client:
-    """Return the initialized Supabase client."""
-    return supabase
+    # Auth clients mutate session state on login. Never reuse across requests.
+    return create_client(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
 
 def get_authenticated_client(access_token: str) -> Client:
     """
