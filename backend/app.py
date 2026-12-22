@@ -98,6 +98,10 @@ def create_app():
         except Exception:
             return jsonify({"ready": False, "database": "unavailable"}), 503
 
+    @app.get("/sw.js")
+    def service_worker():
+        return send_from_directory(os.path.join(FRONTEND_DIR, "js"), "sw.js", max_age=0)
+
     # Serve Frontend UI directly from Flask for full mobile & desktop compatibility
     @app.route("/", methods=["GET"])
     @app.route("/index.html", methods=["GET"])

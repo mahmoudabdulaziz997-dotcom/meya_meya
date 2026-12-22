@@ -13,7 +13,7 @@ class Classroom(unittest.TestCase):
         self.header = {"Authorization": "Bearer test"}
 
     def test_public(self):
-        for path in ["/", "/css/mark.svg", "/css/classroom.css", "/css/site.webmanifest", "/js/classroom.js", "/api/config"]:
+        for path in ["/", "/css/mark.svg", "/css/classroom.css", "/css/site.webmanifest", "/sw.js", "/js/classroom.js", "/api/config"]:
             with self.http.get(path) as response:
                 self.assertEqual(response.status_code, 200)
         self.assertEqual(self.http.get("/api/drive/status").status_code, 401)
@@ -58,3 +58,33 @@ class Classroom(unittest.TestCase):
         client.table.return_value.insert.assert_called_once()
         owned.return_value=False
         self.assertEqual(register().status_code,403)
+
+    @patch.dict(os.environ, GOOGLE_DRIVE_AUTO_VIEWER="1")
+    @patch("routes.drive.requests")
+    @patch("routes.drive.access_token", return_value="private-token")
+    @patch("routes.drive.client_and_role")
+    @patch("routes.auth.get_supabase_client")
+    def test_verified_viewer(self, auth, role, token, google):
+        auth.return_value.auth.get_user.return_value.user = SimpleNamespace(
+            id="student", email="student@example.org", email_confirmed_at=True)
+        client = MagicMock()
+        role.return_value = client, "student"
+        lessons = client.table.return_value.select.return_value.eq.return_value.execute.return_value
+        def grant():
+            return self.http.post("/api/drive/viewer", headers=self.header,
+                                  json=dict(lesson_id="lesson", file_id="video", email="other@example.org"))
+        lessons.data = []
+        self.assertEqual(grant().status_code, 403)
+        google.get.assert_not_called()
+        lessons.data = [dict(video_file_id="video", materials=[], courses={"teacher_id":"owner"})]
+        info = dict(appProperties={"teacher":"owner","lesson":"wrong"}, permissions=[{"type":"user"}])
+        google.get.return_value.json.return_value = info
+        self.assertEqual(grant().status_code, 403)
+        google.post.assert_not_called()
+        info["appProperties"]["lesson"] = "lesson"
+        self.assertEqual(grant().status_code, 200)
+        self.assertEqual(google.post.call_args.kwargs["json"],
+                         dict(role="reader", type="user", emailAddress="student@example.org"))
+        info["permissions"].append({"type":"user","emailAddress":"student@example.org"})
+        self.assertEqual(grant().status_code, 200)
+        google.post.assert_called_once()

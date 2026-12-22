@@ -365,11 +365,12 @@
           const sb = getSupabase();
           if (sb) {
             try {
-              await sb.auth.setSession({
+              const synced=await sb.auth.setSession({
                 access_token: resData.session.access_token,
                 refresh_token: resData.session.refresh_token
               });
-            } catch (e) {}
+              if(synced.error)throw synced.error;
+            } catch { return {data:null,error:{message:"networkError"}}; }
           }
         }
         return { data: resData, error: null };
@@ -379,7 +380,7 @@
         return { data: null, error: { message: 'emailNotVerified', serverMsgAr: resData.message_ar, serverMsg: resData.message } };
       }
     } catch (flaskErr) {
-      console.log('Flask backend endpoint not reachable, using direct Supabase client fallback...');
+
     }
 
     // 2. Direct Supabase Fallback
@@ -478,7 +479,7 @@
         return { data: null, error: mapAuthError(resData) };
       }
     } catch (flaskErr) {
-      console.log('Flask backend endpoint not reachable, trying direct Supabase fallback...');
+
     }
 
     // 2. Direct Supabase Fallback
@@ -535,7 +536,7 @@
     notifyListeners();
 
     supabase.auth.onAuthStateChange((event, session) => {
-      console.log('Supabase Auth Event:', event);
+
       currentSession = session;
       currentUser = session?.user || null;
       notifyListeners(event);
@@ -1208,8 +1209,8 @@
         return;
       }
 
-      formState.globalSuccess = authT('passwordResetSuccess', lang) + ' ' + authT('passwordResetSuccessMessage', lang);
       clearForm('reset');
+      formState.globalSuccess = authT('passwordResetSuccess', lang) + ' ' + authT('passwordResetSuccessMessage', lang);
       drawFn();
 
       setTimeout(() => {

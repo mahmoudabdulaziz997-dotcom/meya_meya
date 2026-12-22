@@ -20,6 +20,8 @@ services:
         value: production
       - key: FLASK_DEBUG
         value: "0"
+      - key: GOOGLE_DRIVE_AUTO_VIEWER
+        value: "0"
       - key: GOOGLE_DRIVE_CLIENT_ID
         sync: false
       - key: GOOGLE_DRIVE_CLIENT_SECRET

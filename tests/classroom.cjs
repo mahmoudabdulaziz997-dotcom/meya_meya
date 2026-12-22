@@ -27,5 +27,15 @@ await denied("update profiles set role='teacher'");
 await denied("insert into courses(teacher_id,title) values(auth.uid(),'invalid')");
 await denied("update submissions set submitted_at=now()");
 await as(1);await denied("update submissions set score=101");
+await run("insert into subjects(name) values('ICT'); select setup_senior_courses(); select setup_senior_courses()");
+await count("select * from courses where title='Senior 2'",2);
+await count("select * from subjects",2);
+await as(2);
+await denied("select setup_senior_courses()");
+await count("select * from courses where title='Senior 2'",0);
+await run(`insert into submissions(assignment_id,student_id,attachment_file_id) select ${id(6)},auth.uid(),name from storage.objects`);
+await count("select * from submissions",2);
+await as(3);await count("update submissions set score=20 returning *",0);
+await as(4);await count("select * from submissions",0);
 console.log('PASS')
 })().catch(e=>{console.error(e.message,e.where,e.position);process.exitCode=1})

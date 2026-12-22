@@ -39,27 +39,38 @@ const form=(action,fields,id='',label=t('حفظ','Save'))=>`<form class="fields"
 const pick=(items,id,key)=>`<select data-pick="${key}" aria-label="${key}">${items.map(([v,l])=>`<option value="${v}" ${v===id?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
 const empty=()=>t('لا توجد إضافات حتى الآن','Nothing here yet');
 const names=()=>[t('الدروس','Lessons'),t('الواجبات','Homework'),t('الدرجات','Grades'),t('التقييم الأسبوعي','Weekly review'),t('الإعلانات','Updates')];
+function editContent(table,item,key){
+  if(!teacher)return '';
+  const label=t('تعديل','Edit');
+  const field=(name,text)=>input(name,text,'text',`value="${esc(item[name])}"`);
+  return `<details><summary>${label}</summary>${form(table+'-edit',
+    field('title',t('العنوان','Title'))+field(key,t('التفاصيل','Details')),item.id)}</details>`;
+}
 async function dashboard(){
   const user=(await query(db.auth.getSession())).session.user;
   me=await query(db.from('profiles').select('*').eq('id',user.id).single());
   teacher=['teacher','admin'].includes(me.role);
-  let html=`<h1>${t('أهلًا، ','Welcome, ')}${esc(me.full_name)}</h1>`;
+  const roleLabel=teacher?t('لوحة المدرس','Teacher dashboard'):me.role==='parent'?t('متابعة الأبناء','Parent dashboard'):t('لوحة الطالب','Student dashboard');
+  let html=`<div class="intro"><span>${roleLabel}</span><h1>${t('أهلًا، ','Welcome, ')}${esc(me.full_name)}</h1></div>`;
   if(me.role==='student'&&me.requested_role==='teacher')return html+t('طلب التدريس بانتظار موافقة الإدارة','Teacher approval pending');
   if(me.role==='parent')await query(db.rpc('link_guardian'));
   const courses=await query(db.from('courses').select('*,subjects(name,name_ar)').order('created_at'));
   if(teacher){
     const subjects=await query(db.from('subjects').select('*'));
-    html+=`<details class="panel"><summary>${t('إضافة مادة أو مقرر','Add subject or course')}</summary>
+    if(!courses.length)html+=`<section class="starter"><h2>${t('ابدأ بأول مقرر','Create your first course')}</h2>
+      <p>${t('اختر مادة أو أضف واحدة، ثم أنشئ المقرر لضم طلابك وإضافة الدروس.','Choose a subject or add one below. Once you create a course you can enroll students and add lessons.')}</p>
+      ${form('senior','','',t('إنشاء مقرري البرمجة وICT للصف الثاني الثانوي','Set up Programming & ICT · Senior 2'))}</section>`;
+    html+=`<details class="panel" ${!courses.length?'open':''}><summary>${t('إضافة مادة أو مقرر','Add subject or course')}</summary>
       ${form('subjects',input('name',t('مادة جديدة','New subject')))}
       ${subjects.length?form('courses',`<label>${t('المادة','Subject')}<select name="subject_id">${subjects.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>`+input('title',t('اسم المقرر','Course name'))):''}</details>`;
   }
-  if(!courses.length)return html+`<section>${t('لا توجد مقررات مرتبطة بحسابك. تواصل مع المدرس.','No courses linked yet. Contact your teacher.')}</section>`;
+  if(!courses.length)return teacher?html:html+`<section>${t('لا توجد مقررات مرتبطة بحسابك. تواصل مع المدرس.','No courses linked yet. Contact your teacher.')}</section>`;
   if(!courses.some(c=>c.id===course))course=courses[0].id;
   const roster=await query(db.rpc('classroom_roster',{c:course}));
   if(!roster.some(s=>s.student===student))student=roster[0]?.student;
   html+=`<section><div class="fields"><label>${t('المقرر','Course')}${pick(courses.map(c=>[c.id,[c.subjects?.name,lang==='ar'&&c.title_ar||c.title].filter(Boolean).join(' · ')]),course,'course')}</label>
     ${roster.length&&me.role!=='student'?`<label>${t('الطالب','Student')}${pick(roster.map(s=>[s.student,s.label]),student,'student')}</label>`:''}</div>
-    ${teacher?form('enroll',input('address',t('البريد المؤكد للطالب','Verified student email'),'email'),'',t('ضم للمقرر','Enroll')):''}</section>`;
+    ${teacher?`<small>${t('عدد الطلاب','Students enrolled')}: ${roster.length}</small>`+form('enroll',input('address',t('البريد المؤكد للطالب','Verified student email'),'email'),'',t('ضم للمقرر','Enroll')):''}</section>`;
   const tabs=names();
   if(me.role==='parent'&&!tab)tab=1;
   html+=`<nav class="flex">${tabs.map((n,i)=>!i&&me.role==='parent'?'':button('tab'+i,n,tab===i)).join('')}</nav>`;
@@ -69,16 +80,18 @@ async function dashboard(){
   if(tab===0){
     const lessons=await query(db.from('lessons').select('*,materials(*),student_progress(*)').eq('course_id',course).order('position').order('created_at'));
     if(teacher)body+=form('lessons',heading+input('description',t('شرح مختصر','Summary')));
-    const player=id=>/^[\w-]+$/.test(id||'')?`<iframe loading="lazy" title="${t('محتوى الدرس','Lesson resource')}" allowfullscreen allow="autoplay; fullscreen" src="https://drive.google.com/file/d/${id}/preview"></iframe>`:'';
+    const player=(id,lesson)=>/^[\w-]+$/.test(id||'')?`<div class="resource"><iframe loading="lazy" title="${t('محتوى الدرس','Lesson resource')}" allowfullscreen allow="autoplay; fullscreen" src="https://drive.google.com/file/d/${id}/preview"></iframe>
+      ${!teacher?button('viewer:'+lesson+':'+id,t('تفعيل الوصول بحسابي','Enable access for my account')):''}
+      <small>${t(' للمشاهدة سجّل الدخول إلى جوجل بنفس بريدك الدراسي.',' Sign in to Google with your enrolled email to view.')}</small></div>`:'';
     for(const l of lessons){
-      body+=`<article><h3>${title(l)}</h3><p>${esc(l.description)}</p>
-      ${l.video_provider==='google_drive'?player(l.video_file_id):''}
-      ${l.materials.map(m=>`<details><summary>${title(m)}</summary>${player(m.storage_file_id)}</details>`).join('')}
+      body+=`<article><h3>${title(l)}</h3><p>${esc(l.description)}</p>${editContent('lessons',l,'description')}
+      ${l.video_provider==='google_drive'?player(l.video_file_id,l.id):''}
+      ${l.materials.map(m=>`<details><summary>${title(m)}</summary>${player(m.storage_file_id,l.id)}</details>`).join('')}
       ${teacher?form('drive',input('file',t('فيديو أو ملف','Video or material'),'file','accept="video/mp4,video/webm,application/pdf,image/png,image/jpeg"'),l.id,t('رفع','Upload')):l.student_progress.some(p=>p.completed)?t('✓ مكتمل','✓ Completed'):form('complete','',l.id,t('أنهيت الدرس','Mark complete'))}</article>`;
     }
   }else if(tab===4){
     if(teacher)body+=form('announcements',heading+input('body',t('نص الإعلان','Message')));
-    for(const a of await rows('announcements','published_at'))body+=`<article><small>${date(a.published_at)}</small><h3>${title(a)}</h3>${esc(lang==='ar'&&a.body_ar||a.body)}</article>`;
+    for(const a of await rows('announcements','published_at'))body+=`<article><small>${date(a.published_at)}</small><h3>${title(a)}</h3>${esc(lang==='ar'&&a.body_ar||a.body)}${editContent('announcements',a,'body')}</article>`;
   }else{
     const [tasks,exams]=await Promise.all([rows('assignments','due_at'),rows('exams','starts_at')]);
     const work=student&&tasks.length?await query(db.from('submissions').select('*').in('assignment_id',tasks.map(a=>a.id)).eq('student_id',student).order('submitted_at',{ascending:false})):[];
@@ -92,25 +105,32 @@ async function dashboard(){
       const hw=due.map(a=>attempts(a).find(w=>w.score!=null)||results.find(g=>g.assignment_id===a.id)).filter(Boolean);
       const marks=exams.filter(x=>inWeek(x.starts_at||x.created_at)).map(x=>results.find(g=>g.exam_id===x.id)).filter(Boolean);
       const avg=list=>list.length?Math.round(list.reduce((s,x)=>s+100*x.score/(x.max_score||tasks.find(a=>a.id===x.assignment_id).max_score),0)/list.length)+'%':'—';
-      return `<p>${t('تسليم الواجبات','Submitted')} <bdi>${due.filter(a=>attempts(a).length).length}/${due.length}</bdi> · ${t('الواجبات','Homework')} ${avg(hw)} · ${t('الامتحانات','Exams')} ${avg(marks)} · <b>${t('المتوسط','Average')} ${avg([...hw,...marks])}</b></p>`;
+      const metrics=[
+        [t('تسليم الواجبات','Submitted'),due.filter(a=>attempts(a).length).length+'/'+due.length],
+        [t('الواجبات','Homework'),avg(hw)],
+        [t('الامتحانات','Exams'),avg(marks)],
+        [t('المتوسط','Average'),avg([...hw,...marks])]
+      ];
+      return `<div class="metrics">${metrics.map(([label,value])=>`<div>${label}<bdi>${value}</bdi></div>`).join('')}</div>`;
     }
+    if(teacher&&!student)body+='<p>'+t('ضم طالبًا للمقرر لتسجيل الدرجات والتقييمات.','Enroll a student to record grades and reviews.')+'</p>';
     if(tab===1){
       if(teacher)body+=form('assignments',heading+input('instructions',t('التعليمات','Instructions'))+input('due_at',t('آخر موعد','Deadline'),'datetime-local')+max);
       for(const a of tasks){
-        body+=`<article><h3>${title(a)}</h3><p>${esc(a.instructions)}</p><small>${date(a.due_at)}</small>`;
-        if(student&&!attempts(a).length)body+=`<p>${t('لم يتم التسليم','Not submitted')}</p>`;
+        body+=`<article><h3>${title(a)}</h3><p>${esc(a.instructions)}</p>${editContent('assignments',a,'instructions')}<small>${date(a.due_at)}</small>`;
+        if(student&&!attempts(a).length)body+=`<p class="badge">${t('لم يتم التسليم','Not submitted')}${Date.parse(a.due_at)<Date.now()?t(' · فات الموعد',' · Overdue'):''}</p>`;
         if(me.role==='student')body+=form('submit',input('file','PDF / JPG / PNG · 10 MB','file','accept="application/pdf,image/png,image/jpeg"'),a.id,t('تسليم','Submit'));
         for(const w of attempts(a)){
           body+=`<section>${date(w.submitted_at)} · ${w.score!=null?t('تم التصحيح','Corrected'):t('تم التسليم','Submitted')}
           ${a.due_at&&Date.parse(w.submitted_at)>Date.parse(a.due_at)?t(' · متأخر',' · Late'):''}
-          <p>${esc(w.answer_text)} ${w.attachment_file_id?button('download:'+w.attachment_file_id,t('تحميل الإجابة','Download work')):''}</p>
+          <p>${esc(w.answer_text)} ${w.attachment_file_id?button('preview:'+w.attachment_file_id,t('عرض الإجابة','View work'))+' '+button('download:'+w.attachment_file_id,t('تحميل الإجابة','Download work')):''}</p>
           ${w.score!=null?`<bdi>${w.score}/${a.max_score}</bdi> ${esc(w.feedback)}`:''}
           ${teacher?form('correct',mark(a),w.id):''}</section>`;
         }
         body+='</article>';
       }
     }else if(tab===2){
-      body+=summary();
+      if(student)body+=summary();
       if(teacher)body+=form('exams',heading+input('starts_at',t('موعد الامتحان','Exam time'),'datetime-local')+max);
       for(const x of exams){
         body+=`<article><h3>${title(x)}</h3>${date(x.starts_at)} · ${t('من','Out of')} ${x.max_score}
@@ -125,7 +145,16 @@ async function dashboard(){
       const attendance=t('الحضور','Attendance'),participation=t('المشاركة','Participation');
       const pct=(key,label)=>input(key,label+' %','number','min="0" max="100"');
       if(teacher)body+=form('week',input('week_start',t('أي يوم في الأسبوع','Any day of week'),'date')+pct('attendance',attendance)+pct('participation',participation)+input('comments',t('تقييم المدرس','Teacher review')));
-      for(const w of await query(db.from('weekly_evaluations').select('*').eq('course_id',course).eq('student_id',student).order('week_start',{ascending:false}))){
+      const reviews=await query(db.from('weekly_evaluations').select('*').eq('course_id',course).eq('student_id',student).order('week_start',{ascending:false}));
+      if(teacher){
+        const selectedWeek=new Date().toISOString().slice(0,10);
+        body=body.replace('name="week_start"','value="'+selectedWeek+'" name="week_start"');
+        weekPreview=value=>{
+          const start=mondayOf(value);
+          return {html:summary(Date.parse(start)),record:reviews.find(r=>r.week_start===start)};
+        };
+      }
+      for(const w of reviews){
         body+=`<article><h3>${t('أسبوع','Week of')} ${w.week_start}</h3>${summary(Date.parse(w.week_start))}<p>${attendance} ${w.attendance}% · ${participation} ${w.participation}%</p>${esc(w.comments)}</article>`;
       }
     }
@@ -133,7 +162,23 @@ async function dashboard(){
   return html+`<section><h2>${tabs[tab]}</h2>${body||empty()}</section>`;
 }
 
+let weekPreview;
+function mondayOf(value){
+  const day=new Date(value);
+  day.setUTCDate(day.getUTCDate()-(day.getUTCDay()+6)%7);
+  return day.toISOString().slice(0,10);
+}
+function showWeek(field){
+  if(!field?.value||!weekPreview)return;
+  const {html,record}=weekPreview(field.value);
+  const form=field.form;
+  if(!form.previousElementSibling?.classList.contains('week-preview'))
+    form.insertAdjacentHTML('beforebegin','<div class="week-preview"></div>');
+  form.previousElementSibling.innerHTML=html;
+  for(const key of ['attendance','participation','comments'])form.elements[key].value=record?.[key]??'';
+}
 async function draw(){
+  root.querySelector('dialog[open]')?.close();
   const id=++revision;
   if(A.isAuthModulePage(page)){
     root.innerHTML=header()+A.getAuthPageHTML(page,lang,go);
@@ -146,7 +191,10 @@ async function draw(){
   root.innerHTML=header()+'<main><progress></progress></main>';
   try{
     const content=await dashboard();
-    if(id===revision)root.innerHTML=header()+'<main>'+content+'</main>';
+    if(id===revision){
+      root.innerHTML=header()+'<main>'+content+'</main>';
+      showWeek(root.querySelector('input[name="week_start"]'));
+    }
   }catch{
     if(id===revision)root.innerHTML=header()+'<main>'+t('تعذر تحميل البيانات. ','Unable to load your records. ')+button('home',t('حاول مجددًا','Retry'))+'</main>';
   }
@@ -190,6 +238,15 @@ root.addEventListener('submit',async event=>{
   try{
     for(const k of ['due_at','starts_at'])if(data[k])data[k]=new Date(data[k]).toISOString();
     switch(action){
+      case 'lessons-edit':
+      case 'assignments-edit':
+      case 'announcements-edit':
+        await query(db.from(action.slice(0,-5)).update(data).eq('id',id).eq('course_id',course).select('id').single());
+        break;
+      case 'senior':
+        await query(db.rpc('setup_senior_courses'));
+        tab=0;
+        break;
       case 'enroll':await query(db.rpc('enroll_student',{c:course,address:data.address}));break;
       case 'drive':await upload(data.file,id,f.querySelector('progress'));break;
       case 'complete':await query(db.from('student_progress').upsert({student_id:uid,lesson_id:id,completed:true}));break;
@@ -204,25 +261,30 @@ root.addEventListener('submit',async event=>{
       case 'correct':await query(db.from('submissions').update(data).eq('id',id).select('id').single());break;
       case 'grade':await query(db.from('grades').insert({...data,course_id:course,student_id:student,graded_by:uid,exam_id:id}));break;
       case 'week':{
-        const monday=new Date(data.week_start);
-        monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
-        await query(db.from('weekly_evaluations').upsert({...data,week_start:monday.toISOString().slice(0,10),course_id:course,student_id:student}));
+        await query(db.from('weekly_evaluations').upsert({...data,week_start:mondayOf(data.week_start),course_id:course,student_id:student}));
         break;
       }
       default:
-        if(action==='courses')data.teacher_id=uid;
+        if(action==='courses'){
+          data.teacher_id=uid;
+          course=crypto.randomUUID();
+          data.id=course;
+          tab=0;
+        }
         else if(action!=='subjects')data.course_id=course;
         if(action==='announcements')data.author_id=uid;
         await query(db.from(action).insert(data));
     }
-    toast(action==='drive'?t('تم الرفع. امنح الطلاب صلاحية المشاهدة في درايف.','Uploaded. Give students Viewer access in Drive.'):t('تم الحفظ','Saved'));
+    toast(action==='drive'?t('تم الرفع. امنح الطلاب صلاحية المشاهدة في درايف.','Uploaded. Check private Viewer access in Drive.'):t('تم الحفظ','Saved'));
     draw();
   }catch(err){
     f.querySelector('button').disabled=false;
+    if(action==='enroll')return toast(t('تحقق من تأكيد بريد الطالب وعدم ضمه مسبقًا','Check that the student confirmed their email and is not already enrolled.'));
     toast(err.message==='DRIVE_NOT_CONFIGURED'?t('لم يتم ربط درايف','Drive not configured'):t('تعذر الحفظ. راجع البيانات وحاول مرة أخرى.','Could not save. Check your details and retry.'));
   }
 });
 root.addEventListener('change',e=>{
+  if(e.target.name==='week_start')showWeek(e.target);
   const key=e.target.dataset.pick;
   if(!key)return;
   if(key==='course')course=e.target.value;
@@ -235,10 +297,40 @@ root.addEventListener('click',async e=>{
   if(key==='lang'){lang=t('en','ar');localStorage.setItem('language',lang)}
   else if(key==='out'){await A.signOut();tab=0;page='home'}
   else if(key.startsWith('tab'))tab=Number(key.slice(3));
-  else if(key.startsWith('download:')){
+  else if(key.startsWith('viewer:')){
+    const [,lesson_id,file_id]=key.split(':');
+    const trigger=e.target.closest('button');
+    trigger.disabled=true;
     try{
-      const path=key.slice(9);
+      await drive('viewer',{lesson_id,file_id});
+      const frame=trigger.closest('.resource').querySelector('iframe');
+      frame.src=frame.src;
+      toast(t('تم منح صلاحية المشاهدة','Viewer access enabled'));
+    }catch{
+      toast(t('اطلب من المدرس مشاركة الملف مع بريدك في جوجل','Ask your teacher to share the file with your Google address.'));
+    }finally{trigger.disabled=false}
+    return;
+  }
+  else if(key.startsWith('preview:')||key.startsWith('download:')){
+    try{
+      const path=key.slice(key.indexOf(":")+1);
       const blob=await query(db.storage.from('homework').download(path));
+      if(key.startsWith('preview:')){
+        if(!['application/pdf','image/jpeg','image/png'].includes(blob.type))throw Error();
+        const dialog=document.createElement('dialog');
+        const close=document.createElement('button');
+        close.textContent=t('إغلاق','Close');
+        close.onclick=()=>dialog.close();
+        const view=document.createElement(blob.type==='application/pdf'?'iframe':'img');
+        view.title=view.alt=t('إجابة الطالب','Student submission');
+        const url=URL.createObjectURL(blob);
+        view.src=url;
+        dialog.append(close,view);
+        dialog.onclose=()=>{URL.revokeObjectURL(url);dialog.remove()};
+        root.append(dialog);
+        dialog.showModal();
+        return;
+      }
       const link=document.createElement('a');
       link.href=URL.createObjectURL(blob);link.download=path.split('/').pop();link.click();
       setTimeout(()=>URL.revokeObjectURL(link.href),30000);
@@ -251,7 +343,14 @@ try{
   const config=await (await fetch('/api/config')).json();
   if(!config.url||!config.key||config.key.startsWith('sb_secret'))throw Error();
   window.__ENV__={VITE_SUPABASE_URL:config.url,VITE_SUPABASE_ANON_KEY:config.key};
+  if('serviceWorker' in navigator && window.isSecureContext)
+    navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  const invalidLink=/(?:#|[?&])error=/.test(location.href);
   await A.initAuthState();
+  if(invalidLink || (page==='reset_password'&&!A.isAuthenticated())){
+    page=page==='reset_password'?'forgot':'login';
+    A.formState.globalError=t('الرابط غير صالح أو انتهت صلاحيته. اطلب رابطًا جديدًا.','This link is invalid or expired. Request a new link.');
+  }
   db=A.getSupabase();
   if(!db)throw Error();
   A.onAuthChange(event=>{if(event==='SIGNED_OUT')setTimeout(()=>go('home'),0)});

@@ -153,3 +153,47 @@ def register_file():
         client.table("materials").insert(dict(lesson_id=lesson,title=info["name"],kind="pdf" if mime=="application/pdf" else "image",
             storage_file_id=file_id,storage_file_name=info["name"],mime_type=mime,size_bytes=info["size"])).execute()
     return jsonify(success=True)
+
+
+@drive_bp.post("/viewer")
+@token_required
+def grant_viewer():
+    """Opt-in: grant only the signed-in student's verified Google address."""
+    if os.getenv("GOOGLE_DRIVE_AUTO_VIEWER") != "1":
+        return jsonify(error="MANUAL_ACCESS"), 409
+    student = request.current_user
+    client, role = client_and_role()
+    if role != "student" or not student.email or not student.email_confirmed_at:
+        return jsonify(error="FORBIDDEN"), 403
+    data = request.get_json(silent=True) or {}
+    lesson, file_id = data.get("lesson_id"), data.get("file_id")
+    if not isinstance(file_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", file_id) or not lesson:
+        return jsonify(error="INVALID_FILE"), 400
+    # RLS limits lessons to current enrollments. Never accept a recipient from the browser.
+    rows = (client.table("lessons")
+            .select("video_file_id,courses!inner(teacher_id),materials(storage_file_id)")
+            .eq("id", lesson).execute().data)
+    if not rows or file_id not in [rows[0]["video_file_id"], *[m["storage_file_id"] for m in rows[0]["materials"]]]:
+        return jsonify(error="FORBIDDEN"), 403
+    url = "https://www.googleapis.com/drive/v3/files/" + file_id
+    try:
+        token = access_token()
+        if not token:
+            return jsonify(error="DRIVE_NOT_CONFIGURED"), 503
+        headers = {"Authorization": "Bearer " + token}
+        response = requests.get(url, headers=headers, timeout=15,
+                                params={"fields": "appProperties,trashed,permissions(type,emailAddress)"})
+        response.raise_for_status()
+        info = response.json()
+        expected = {"teacher": rows[0]["courses"]["teacher_id"], "lesson": lesson}
+        permissions = info.get("permissions") or []
+        if (info.get("appProperties") != expected or info.get("trashed") or not permissions
+                or any(p["type"] != "user" for p in permissions)):
+            return jsonify(error="PRIVATE_FILE_REQUIRED"), 403
+        if not any((p.get("emailAddress") or "").lower() == student.email.lower() for p in permissions):
+            requests.post(url + "/permissions", headers=headers, timeout=20,
+                          params={"sendNotificationEmail": "false"},
+                          json={"role": "reader", "type": "user", "emailAddress": student.email}).raise_for_status()
+    except requests.RequestException:
+        return jsonify(error="ACCESS_FAILED"), 502
+    return jsonify(success=True)
