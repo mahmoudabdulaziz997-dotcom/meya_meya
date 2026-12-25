@@ -37,5 +37,34 @@ await run(`insert into submissions(assignment_id,student_id,attachment_file_id) 
 await count("select * from submissions",2);
 await as(3);await count("update submissions set score=20 returning *",0);
 await as(4);await count("select * from submissions",0);
+await as(2);
+const submitText = answer => `insert into submissions(student_id,assignment_id,answer_text) values(auth.uid(),${id(6)},'${answer}')`;
+await denied(submitText('   '));
+await run(submitText('student response'));
+const attempt="(select id from submissions where answer_text='student response')";
+const saveDraft=score=>`insert into review_drafts(submission_id,score,feedback) values(${attempt},${score},'private feedback')`;
+const guide=`insert into marking_guides(assignment_id,solution,rubric) values(${id(6)},'private answer','criteria')`;
+await denied(guide);
+await denied(saveDraft(80));
+await as(1);
+await run(guide);
+await denied(saveDraft(101));
+await run(saveDraft(80));
+await count("select * from review_drafts",1);
+await count("select * from marking_guides",1);
+await run("reset role; update profiles set role='teacher' where id="+id(4));
+for(const n of [2,3,4]){
+  await as(n);
+  await count("select * from review_drafts",0);
+  await count("select * from marking_guides",0);
+  await count("select * from submissions where answer_text='student response' and feedback is null and score is null",n===4?0:1);
+}
+await as(1);
+await run(`update submissions set feedback='published',score=85 where id=${attempt}`);
+await count("select * from review_drafts",0);
+for(const n of [2,3]){
+  await as(n);
+  await count("select * from submissions where feedback='published' and score=85",1);
+}
 console.log('PASS')
 })().catch(e=>{console.error(e.message,e.where,e.position);process.exitCode=1})

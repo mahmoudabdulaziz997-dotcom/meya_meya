@@ -46,6 +46,26 @@ function editContent(table,item,key){
   return `<details><summary>${label}</summary>${form(table+'-edit',
     field('title',t('العنوان','Title'))+field(key,t('التفاصيل','Details')),item.id)}</details>`;
 }
+function longText(name,label,value='',limit=8000){
+  return `<label class="long-text">${label}<textarea name="${name}" dir="auto" maxlength="${limit}" rows="4">${esc(value)}</textarea></label>`;
+}
+function guideForm(task,guide){
+  return `<details class="guide"><summary>${t('دليل التصحيح · خاص بالمدرس','Marking guide · Teacher only')}</summary>
+    ${form('guide',longText('solution',t('الإجابة النموذجية','Model answer'),guide?.solution,20000)+
+      longText('rubric',t('معايير توزيع الدرجات','Marking criteria'),guide?.rubric),task.id,t('حفظ الدليل','Save guide'))}</details>`;
+}
+function reviewForm(task,attempt,draft){
+  const values=draft||attempt;
+  return `<form class="fields review" data-action="correct" data-id="${attempt.id}">
+    ${draft?`<strong class="badge">${draft.source==='agent'?t('اقتراح للمراجعة','Suggested review'):t('مسودة خاصة','Private draft')}</strong>`:''}
+    <label>${t('الدرجة','Score')} / ${task.max_score}
+    <input type="number" min="0" max="${task.max_score}" step=".01" name="score" value="${esc(values.score)}"></label>
+    ${longText('feedback',t('ملاحظات الطالب بعد النشر','Feedback for the student after publication'),values.feedback)}
+    <small>${t('المسودة لا تظهر للطالب أو ولي الأمر.','Drafts are hidden from students and parents.')}</small>
+    <button type="submit" value="draft">${t('حفظ مسودة','Save draft')}</button>
+    <button type="submit" value="publish">${t('نشر الدرجة والملاحظات','Publish grade and feedback')}</button>
+  </form>`;
+}
 async function dashboard(){
   const user=(await query(db.auth.getSession())).session.user;
   me=await query(db.from('profiles').select('*').eq('id',user.id).single());
@@ -115,17 +135,23 @@ async function dashboard(){
     }
     if(teacher&&!student)body+='<p>'+t('ضم طالبًا للمقرر لتسجيل الدرجات والتقييمات.','Enroll a student to record grades and reviews.')+'</p>';
     if(tab===1){
+      const [guides,drafts]=teacher?await Promise.all([
+        tasks.length?query(db.from('marking_guides').select('*').in('assignment_id',tasks.map(a=>a.id))):[],
+        work.length?query(db.from('review_drafts').select('*').in('submission_id',work.map(w=>w.id))):[]
+      ]):[[],[]];
       if(teacher)body+=form('assignments',heading+input('instructions',t('التعليمات','Instructions'))+input('due_at',t('آخر موعد','Deadline'),'datetime-local')+max);
       for(const a of tasks){
         body+=`<article><h3>${title(a)}</h3><p>${esc(a.instructions)}</p>${editContent('assignments',a,'instructions')}<small>${date(a.due_at)}</small>`;
         if(student&&!attempts(a).length)body+=`<p class="badge">${t('لم يتم التسليم','Not submitted')}${Date.parse(a.due_at)<Date.now()?t(' · فات الموعد',' · Overdue'):''}</p>`;
-        if(me.role==='student')body+=form('submit',input('file','PDF / JPG / PNG · 10 MB','file','accept="application/pdf,image/png,image/jpeg"'),a.id,t('تسليم','Submit'));
+        if(teacher)body+=guideForm(a,guides.find(g=>g.assignment_id===a.id));
+        if(me.role==='student')body+=form('submit',longText('answer_text',t('اكتب الإجابة أو أرفق ملفًا','Type an answer or attach a file'),'',20000)+
+          '<label>PDF / JPG / PNG · 10 MB<input name="file" type="file" accept="application/pdf,image/png,image/jpeg"></label>',a.id,t('تسليم','Submit'));
         for(const w of attempts(a)){
           body+=`<section>${date(w.submitted_at)} · ${w.score!=null?t('تم التصحيح','Corrected'):t('تم التسليم','Submitted')}
           ${a.due_at&&Date.parse(w.submitted_at)>Date.parse(a.due_at)?t(' · متأخر',' · Late'):''}
           <p>${esc(w.answer_text)} ${w.attachment_file_id?button('preview:'+w.attachment_file_id,t('عرض الإجابة','View work'))+' '+button('download:'+w.attachment_file_id,t('تحميل الإجابة','Download work')):''}</p>
           ${w.score!=null?`<bdi>${w.score}/${a.max_score}</bdi> ${esc(w.feedback)}`:''}
-          ${teacher?form('correct',mark(a),w.id):''}</section>`;
+          ${teacher?reviewForm(a,w,drafts.find(d=>d.submission_id===w.id)):''}</section>`;
         }
         body+='</article>';
       }
@@ -234,7 +260,9 @@ root.addEventListener('submit',async event=>{
   if(!action)return;
   event.preventDefault();
   const data=Object.fromEntries(new FormData(f)), uid=me.id;
-  f.querySelector('button').disabled=true;
+  if(f.dataset.busy)return;
+  f.dataset.busy='1';
+  f.querySelectorAll('button').forEach(b=>b.disabled=true);
   try{
     for(const k of ['due_at','starts_at'])if(data[k])data[k]=new Date(data[k]).toISOString();
     switch(action){
@@ -251,14 +279,33 @@ root.addEventListener('submit',async event=>{
       case 'drive':await upload(data.file,id,f.querySelector('progress'));break;
       case 'complete':await query(db.from('student_progress').upsert({student_id:uid,lesson_id:id,completed:true}));break;
       case 'submit':{
+        const answer_text=data.answer_text.trim();
+        if(!data.file.name){
+          if(!answer_text)throw Error('EMPTY');
+          await query(db.from('submissions').insert({answer_text,student_id:uid,assignment_id:id}));
+          break;
+        }
         const ext={'image/jpeg':'jpg','image/png':'png','application/pdf':'pdf'}[data.file.type];
         if(!ext||data.file.size>10485760||!data.file.size)throw Error();
         const path=uid+'/'+id+'/'+crypto.randomUUID()+'.'+ext;
         await query(db.storage.from('homework').upload(path,data.file));
-        await query(db.from('submissions').insert({attachment_file_id:path,student_id:uid,assignment_id:id}));
+        await query(db.from('submissions').insert({answer_text,attachment_file_id:path,student_id:uid,assignment_id:id}));
         break;
       }
-      case 'correct':await query(db.from('submissions').update(data).eq('id',id).select('id').single());break;
+      case 'guide':
+        await query(db.from('marking_guides').upsert({...data,assignment_id:id}));
+        break;
+      case 'correct':{
+        const score=data.score===''?null:Number(data.score),feedback=data.feedback.trim();
+        if(event.submitter?.value==='publish'){
+          if(score===null||!feedback)throw Error('INCOMPLETE');
+          await query(db.from('submissions').update({score,feedback}).eq('id',id).select('id').single());
+        }else{
+          if(score===null&&!feedback)throw Error('INCOMPLETE');
+          await query(db.from('review_drafts').upsert({submission_id:id,score,feedback,source:'teacher'}));
+        }
+        break;
+      }
       case 'grade':await query(db.from('grades').insert({...data,course_id:course,student_id:student,graded_by:uid,exam_id:id}));break;
       case 'week':{
         await query(db.from('weekly_evaluations').upsert({...data,week_start:mondayOf(data.week_start),course_id:course,student_id:student}));
@@ -278,7 +325,10 @@ root.addEventListener('submit',async event=>{
     toast(action==='drive'?t('تم الرفع. امنح الطلاب صلاحية المشاهدة في درايف.','Uploaded. Check private Viewer access in Drive.'):t('تم الحفظ','Saved'));
     draw();
   }catch(err){
-    f.querySelector('button').disabled=false;
+    delete f.dataset.busy;
+    f.querySelectorAll('button').forEach(b=>b.disabled=false);
+    if(err.message==='EMPTY')return toast(t('اكتب إجابة أو أرفق ملفًا','Type an answer or attach a file.'));
+    if(err.message==='INCOMPLETE')return toast(t('أدخل الدرجة والملاحظات قبل النشر','Enter a score and feedback before publishing.'));
     if(action==='enroll')return toast(t('تحقق من تأكيد بريد الطالب وعدم ضمه مسبقًا','Check that the student confirmed their email and is not already enrolled.'));
     toast(err.message==='DRIVE_NOT_CONFIGURED'?t('لم يتم ربط درايف','Drive not configured'):t('تعذر الحفظ. راجع البيانات وحاول مرة أخرى.','Could not save. Check your details and retry.'));
   }

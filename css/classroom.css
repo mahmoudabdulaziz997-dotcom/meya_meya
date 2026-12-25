@@ -38,5 +38,11 @@ nav.flex button.active{color:white;background:var(--blue)}
 .badge{display:inline-block;border-radius:9px;padding:4px 10px;background:#fff0cb;color:#784200;font-weight:bold}
 dialog{border:0;border-radius:18px;padding:18px;width:min(92vw,840px);max-height:90vh;margin:auto}
 dialog::backdrop{background:#082139bb}
+.fields .long-text{flex:1 1 100%}
+.long-text textarea{display:block;width:100%;margin-top:6px;border:1px solid #94adb9;border-radius:12px;padding:12px;font:inherit;font-weight:400;color:var(--tx);background:white;resize:vertical}
+.guide,.review{border-radius:14px;background:#eff7f7;padding:14px;margin-block:12px}
+.review small{flex-basis:100%}
+.review button[value=draft]{background:white;color:var(--blue);border:1px solid var(--blue)}
+.review button[value=publish]{background:var(--navy)}
 dialog iframe,dialog img{display:block;object-fit:contain;width:100%;height:70vh;margin-top:12px}
 @media(max-width:440px){.metrics{grid-template-columns:1fr 1fr}.top strong{font-size:17px}.top img{width:36px}}
