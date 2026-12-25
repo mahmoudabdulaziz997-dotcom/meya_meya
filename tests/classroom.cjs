@@ -66,5 +66,44 @@ for(const n of [2,3]){
   await as(n);
   await count("select * from submissions where feedback='published' and score=85",1);
 }
+await as(1);
+await run("insert into teacher_brand(teacher_id,display_name) values(auth.uid(),'Teacher')");
+const course=(await db.query("select id from courses where title='Senior 2' order by id limit 1")).rows[0].id;
+const invite=(await db.query(`select rotate_invite('${course}') code`)).rows[0].code;
+await as(4);
+await count("select * from teacher_brand",0);
+await denied(`select rotate_invite('${course}')`);
+await count(`select * from teacher_roster('${course}')`,0);
+await as(2);
+await count('select * from course_invites',0);
+await run(`select join_invite('${invite}');select join_invite('${invite}')`);
+await count(`select * from enrollments where course_id='${course}'`,1);
+await denied(`select enroll_batch('${course}',array['2@e.com'])`);
+await as(1);
+await count(`select * from teacher_roster('${course}')`,1);
+await run(`select enroll_batch('${course}',array['2@e.com','2@e.com'])`);
+const publish=`select assign_homework(${id(5)},${id(8)},'Targeted','Question',now(),10,null,array[${id(2)}::uuid]) task`;
+const task=(await db.query(publish)).rows[0].task;
+await run(`reset role;insert into enrollments(course_id,student_id) values(${id(5)},${id(4)})`);
+await as(4);await count("select * from assignments where title='Targeted'",0);
+await as(2);await denied(publish);
+await count("select * from assignments where title='Targeted'",1);
+await run(`insert into homework_opens(assignment_id,student_id) values('${task}',auth.uid())`);
+await as(1);await count("select * from homework_opens",1);
+await run("update lessons set video_file_id='clip'");
+await as(2);
+const play=`select record_playback(${id(8)},'clip',10000,'[[0,2000],[1000,4000],[9000,10000]]')`;
+await run(play);await run(play);
+await count('select * from video_coverage where percentage=50',1);
+await as(4);await denied(play);await count('select * from video_coverage',0);
+await as(1);await count('select * from video_coverage where percentage=50',1);
+const manage="select manage_teacher("+id(1)+",'active',1)";
+await denied(manage);
+await run("reset role;update profiles set role='admin' where id="+id(4));
+await as(4);await run(manage);
+await as(2);await denied(manage);await count('select * from teacher_plans',0);
+await as(1);await count('select where reserve_review()',1);await count('select where reserve_review()',0);
+await run("insert into storage.objects values('model-answers',auth.uid()::text||'/answer.pdf')");
+await as(2);await count("select * from storage.objects where bucket_id='model-answers'",0);
 console.log('PASS')
 })().catch(e=>{console.error(e.message,e.where,e.position);process.exitCode=1})

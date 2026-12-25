@@ -7,7 +7,8 @@ import os
 from functools import wraps
 
 import requests
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
+from supabase_client import get_authenticated_client
 
 from routes.auth import token_required
 from routes.learning import client_and_role
@@ -146,7 +147,12 @@ def register_file():
         return jsonify(error="PRIVATE_FILE_REQUIRED"), 403
     client, _ = client_and_role()
     mime = info["mimeType"]
-    if mime.startswith("video/"):
+    if data.get("kind") == "solution":
+        if not mime.startswith("video/"):
+            return jsonify(error="VIDEO_REQUIRED"), 400
+        client.table("materials").insert(dict(lesson_id=lesson, title=info["name"], kind="solution",
+            storage_file_id=file_id, storage_file_name=info["name"], mime_type=mime, size_bytes=info["size"])).execute()
+    elif mime.startswith("video/"):
         client.table("lessons").update(dict(video_provider="google_drive", video_file_id=file_id,
             video_file_name=info["name"], video_mime_type=mime, video_size_bytes=info["size"])).eq("id",lesson).execute()
     else:
@@ -197,3 +203,75 @@ def grant_viewer():
     except requests.RequestException:
         return jsonify(error="ACCESS_FAILED"), 502
     return jsonify(success=True)
+
+
+@drive_bp.post("/playback")
+@token_required
+def playback():
+    """Issue a short-lived, same-origin cookie. No bearer credentials in URLs."""
+    if os.getenv("DRIVE_TRACKED_PLAYER") != "1" or not os.getenv("GOOGLE_DRIVE_CLIENT_SECRET"):
+        return jsonify(error="NOT_CONFIGURED"), 503
+    response = jsonify(success=True)
+    value = cipher().encrypt(("play:" + request.access_token).encode()).decode()
+    response.set_cookie("mm_play", value, max_age=900, secure=True, httponly=True,
+                        samesite="Strict", path="/api/drive/media/")
+    return response
+
+
+@drive_bp.delete("/media/session")
+def end_playback():
+    response = jsonify(success=True)
+    response.delete_cookie("mm_play", path="/api/drive/media/")
+    return response
+
+
+@drive_bp.get("/media/<uuid:lesson>/<file_id>")
+def media(lesson, file_id):
+    if os.getenv("DRIVE_TRACKED_PLAYER") != "1" or not re.fullmatch("[A-Za-z0-9_-]+", file_id):
+        return "", 404
+    try:
+        payload = cipher().decrypt(request.cookies.get("mm_play", "").encode(), ttl=900).decode()
+        if not payload.startswith("play:"):
+            return "", 401
+    except (InvalidToken, KeyError):
+        return "", 401
+    lesson = str(lesson)
+    try:
+        client = get_authenticated_client(payload[5:])
+        rows = (client.table("lessons").select("video_file_id,courses!inner(teacher_id),materials(kind,storage_file_id)")
+                .eq("id", lesson).execute().data)
+    except Exception:
+        return "", 403
+    if not rows or file_id not in [rows[0]["video_file_id"], *[m["storage_file_id"] for m in rows[0]["materials"] if m["kind"]=="solution"]]:
+        return "", 403
+    byte_range = request.headers.get("Range", "bytes=0-")
+    if not re.fullmatch(r"bytes=[0-9]+-[0-9]*", byte_range):
+        return "", 416
+    try:
+        token = access_token()
+        if not token:
+            return "", 503
+        headers = {"Authorization": "Bearer " + token}
+        url = "https://www.googleapis.com/drive/v3/files/" + file_id
+        meta = requests.get(url, headers=headers, params={"fields":"appProperties,mimeType,trashed,permissions(type)"}, timeout=15)
+        meta.raise_for_status()
+        info = meta.json()
+        if (info.get("appProperties") != dict(lesson=lesson, teacher=rows[0]["courses"]["teacher_id"])
+                or info.get("mimeType") not in ("video/mp4","video/webm") or info.get("trashed")
+                or not info.get("permissions") or any(p["type"]!="user" for p in info["permissions"])):
+            return "", 403
+        upstream = requests.get(url, params={"alt":"media"}, headers={**headers, "Range":byte_range},
+                                stream=True, timeout=35)
+        if upstream.status_code not in (200,206):
+            upstream.close()
+            return "", 416 if upstream.status_code==416 else 502
+        response = Response(upstream.iter_content(128*1024), status=upstream.status_code,
+                            content_type=info["mimeType"])
+        response.call_on_close(upstream.close)
+        for key in ("Content-Range","Content-Length","Accept-Ranges"):
+            if key in upstream.headers:
+                response.headers[key] = upstream.headers[key]
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        return response
+    except requests.RequestException:
+        return "", 502

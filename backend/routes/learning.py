@@ -109,3 +109,50 @@ def child_summary(child_id):
     grades = client.table("grades").select("*").eq("student_id", child_id).order("created_at", desc=True).execute()
     progress = client.table("student_progress").select("*").eq("student_id", child_id).order("updated_at", desc=True).execute()
     return jsonify({"success": True, "child": profile.data, "grades": grades.data or [], "progress": progress.data or []})
+
+
+@learning_bp.post("/export")
+@token_required
+@roles("teacher", "admin")
+def export_rows():
+    """Format the already RLS-filtered rows displayed by the teacher."""
+    from io import BytesIO
+    from flask import send_file
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    rows = request.get_json(silent=True)
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 20000 or any(
+            not isinstance(row, list) or len(row)>12 for row in rows):
+        return jsonify(error="INVALID_REPORT"), 400
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet("Meya Meya")
+    for row in rows:
+        cells = []
+        for value in row:
+            cell = WriteOnlyCell(sheet, value=ILLEGAL_CHARACTERS_RE.sub("",str(value))[:500])
+            cell.data_type = "s"  # Never interpret learner names or titles as formulas.
+            cells.append(cell)
+        sheet.append(cells)
+    result = BytesIO()
+    book.save(result)
+    result.seek(0)
+    return send_file(result, download_name="progress.xlsx", as_attachment=True)
+
+@learning_bp.post("/suggest/<uuid:submission>")
+@token_required
+@roles("teacher")
+def suggest(submission):
+    import os
+    from grading import generate
+    if os.getenv("ENABLE_GRADING") != "1" or not os.getenv("GEMINI_API_KEY"):
+        return jsonify(error="DISABLED"), 503
+    try:
+        generate(get_authenticated_client(request.access_token), str(submission))
+    except PermissionError:
+        return jsonify(error="LIMIT"), 429
+    except Exception:
+        from flask import current_app
+        current_app.logger.warning("Grading unavailable; manual review required")
+        return jsonify(error="MANUAL_REVIEW"), 422
+    return jsonify(success=True)

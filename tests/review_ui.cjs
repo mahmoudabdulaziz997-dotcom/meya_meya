@@ -14,9 +14,9 @@ const assert=require('node:assert/strict');
    window.calls=[];
    window.records={
     profiles:{id:'u',full_name:'Test',role:'teacher'},courses:[{id:'c',title:'ICT'}],
-    subjects:[], lessons:[], exams:[], grades:[], marking_guides:[], review_drafts:[],
+    teacher_brand:[],subjects:[], lessons:[], exams:[], grades:[], marking_guides:[], review_drafts:[],
     assignments:[{id:'a',title:'Task',max_score:10}],
-    submissions:[{assignment_id:'a',id:'w',answer_text:'42'}]
+    video_coverage:[],homework_opens:[],submissions:[{assignment_id:'a',id:'w',answer_text:'42'}]
    };
    const db={auth:{getSession:async()=>({data:{session:{user:{id:'u'}}}})},
     rpc:async()=>({data:[{student:'u',label:'Student'}]}),
@@ -32,6 +32,11 @@ const assert=require('node:assert/strict');
  await page.addStyleTag({path:'css/classroom.css'});
  await page.addScriptTag({path:'js/classroom.js'});
  page.setDefaultTimeout(3000);
+ await page.locator('[data-go=tab7]').click();
+ await page.selectOption('#reportFilter','missing');
+ assert.equal(await page.locator('#report tbody tr:visible').count(),1);
+ await page.selectOption('#reportFilter','video');
+ assert.equal(await page.locator('#report tbody tr:visible').count(),0);
  await page.locator('[data-go=tab1]').click();
  await page.locator('.guide summary').click();
  await page.fill('[name=solution]','42');
@@ -44,13 +49,14 @@ const assert=require('node:assert/strict');
  await page.click('[value=publish]');
  await page.evaluate(async()=>{records.profiles.role='student';await window._draw()});
  assert.equal(await page.locator('.guide,.review').count(),0);
+ await page.click('[data-task] summary');
  await page.fill('[name=answer_text]','My answer');
  await page.click('[data-action=submit] button');
  const writes=await page.evaluate(()=>window.calls);
- assert.deepEqual(writes.map(x=>x[0]),['marking_guides','review_drafts','submissions','submissions']);
+ assert.deepEqual(writes.map(x=>x[0]),['marking_guides','review_drafts','submissions','homework_opens','submissions']);
  assert.equal(writes[1][1].score,0);
  assert.equal(writes[2][1].score,8);
- assert.equal(writes[3][1].answer_text,'My answer');
+ assert.equal(writes[4][1].answer_text,'My answer');
  console.log('Review UI PASS');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

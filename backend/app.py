@@ -61,7 +61,7 @@ def create_app():
     def public_config():
         if not os.environ["SUPABASE_PUBLISHABLE_KEY"].startswith("sb_publishable_"):
             return jsonify(error="Invalid public configuration"), 503
-        return jsonify(url=os.environ["SUPABASE_URL"], key=os.environ["SUPABASE_PUBLISHABLE_KEY"])
+        return jsonify(grading=os.getenv("ENABLE_GRADING")=="1" and bool(os.getenv("GEMINI_API_KEY")), tracked=os.getenv("DRIVE_TRACKED_PLAYER") == "1", url=os.environ["SUPABASE_URL"], key=os.environ["SUPABASE_PUBLISHABLE_KEY"])
 
     # Dedicated email confirmation success page: /auth/confirmed
     @app.route("/auth/confirmed", methods=["GET"])

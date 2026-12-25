@@ -1,0 +1,24 @@
+# Studio rollout (existing Flask + Supabase site)
+
+Back up Postgres and private Storage separately before production changes. Keep an encrypted daily offsite copy and rehearse restores in isolation. Apply only pending migrations via the linked master branch, not the old standalone schema scripts. Check Supabase migration history before updating Flask. Do not run a second manual copy if GitHub already applied it.
+
+## Acceptance checks by phase
+Use two verified test student accounts A/B and two approved teachers T/U. Do not use real learner data for these checks. The four migrations in supabase/migrations dated 20261225 after the existing homework review migration must be installed in order before serving this JS.
+
+1. 010000 teacher_studio: T adds photo, logo and contact under Courses. Create course and invite A using Students. Rotate code: old code must fail. Batch enroll B by confirmed email. Search is restricted to the existing roster, not the global directory. U must not see T's roster. A sees the due list. Open logos.html locally to compare the three options.
+2. 020000 assignment_delivery: T creates lesson, uploads explanation, PDF and solution, then assigns questions to A only. Verify B cannot read that assignment or download its question file. A opens and photographs an answer. T saves a draft, confirms A cannot see it, then publishes. Lesson videos are course-wide (including solution videos); do not attach confidential individual solutions.
+3. 030000 playback: T checks Reports filters, Excel and Print → Save as PDF. A plays a minute, seeks and repeats it; only unique played time counts. First homework expansion, first submission and latest corrected score are separate. This is browser telemetry, not proof of attention. Preview-only playback is unmeasurable. Check large exports against database counts (PostgREST row limits apply).
+4. 040000 teacher_plans: only an existing platform admin can approve verified teacher requests. Bootstrap an owner only after checking the UUID and confirmed email in Supabase Authentication, with the SQL editor as database owner:
+    update public.profiles p set role='admin' from auth.users u where p.id=u.id and u.email_confirmed_at is not null and p.id='<verified-owner-uuid>'::uuid returning p.id;
+   This grants broad platform access. Prefer a separate admin identity. Teacher management tracks subscription state and AI attempts, not billing; paused blocks AI only. Test cap 1, second request refused, student forbidden. Users must not be able to edit roles.
+
+## Hosting
+PythonAnywhere Bash (after checking for unsaved server changes):
+    cd ~/meya_meya && git pull --ff-only origin master && backend/venv/bin/python -m pip install -r backend/requirements.txt
+Web → confirm Python 3.12 virtualenv ~/meya_meya/backend/venv, existing WSGI imports backend/wsgi.py, then Reload. Check /api/health and /api/ready and both account flows. Keep existing origin, Supabase URL and publishable key. Rotate exposed teacher codes and passwords. Keep secrets outside Git in private host environment settings.
+
+Drive: enable Google Drive API, configure OAuth consent and client with the exact redirect URI used by your token tool, authorize the owning Google account for offline access with https://www.googleapis.com/auth/drive.file. Set GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET and GOOGLE_DRIVE_REFRESH_TOKEN server-side. Files belong to this owner; no public or shared folder required. Use restricted files, individual Viewer access for preview, GOOGLE_DRIVE_AUTO_VIEWER=0 unless explicitly granting viewer access. Revoke any Drive grants separately on unenrollment. Upload recovery needs the tab open. DRIVE_TRACKED_PLAYER=1 enables the HTTPS Range proxy for app-uploaded MP4/WebM only. Test host outbound access and capacity first: each stream consumes server bandwidth and a worker. Leave off for embedded preview.
+
+AI: default off. Only after consent, contractual/privacy review and budget approval set ENABLE_GRADING=1 and GEMINI_API_KEY on server, configure provider quotas, enable a positive monthly cap in Teacher management. Teacher supplies text or private model file and comma-separated marks summing to total (e.g. 2,3). Include questions in instructions/model; question attachments are not automatically transmitted. The answer, model, rubric and instructions go to Gemini; uploaded files may contain identifying information. PDF/JPEG/PNG up to 5 MiB each for AI. Failed provider calls consume a reservation. Review every suggestion, especially ⚠, and edit before publishing. Monthly UTC counts are attempts, not a hard currency cap.
+
+Local checks: python -m unittest discover -s backend; node tests/classroom.cjs (PGlite); node tests/review_ui.cjs (playwright-core with Edge). These use fixtures, not live credentials.
