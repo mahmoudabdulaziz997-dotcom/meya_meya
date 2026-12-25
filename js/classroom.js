@@ -24,13 +24,53 @@ async function query(q){
 }
 function go(next){ page=next;draw(); }
 window._draw=draw;
-A.setupAuthEventHandlers(draw,go,toast,()=>lang);
+
+const demo=new URLSearchParams(location.search).get('demo');
+const preview=['student','teacher'].includes(demo);
+let support='';
+const incoming=new URLSearchParams(location.search).get('join');
+if(!preview&&/^[0-9a-f-]{36}$/i.test(incoming||''))sessionStorage.setItem('mmInvite',incoming);
+const pending=()=>preview?'':sessionStorage.getItem('mmInvite')||'';
+function landing(){
+  return `<main class="landing"><section class="hero">
+  <small>${t('مية مية • من أول درس لآخر امتحان','Meya Meya • From first lesson to final exam')}</small>
+  <h1>${t('معانا هتقفل','Aim for full marks')}</h1>
+  <p>${t('افهم الدرس، جرّب بنفسك، واعرف من مدرسك إزاي تتحسن.','Learn at your pace, practise and get feedback from your teacher.')}</p>
+  <div class="flex">${button('regS',t('إنشاء حساب','Sign up'))}${button('login',t('تسجيل الدخول','Log in'))}
+  <a href="#demo">${t('جرّب المنصة','Try a demo')}</a></div></section>
+  <div class="gridbox" id="demo">${['student','teacher'].map((role,i)=>`<section>
+  <h2>${i?t('للمدرس','For teachers'):t('للطالب','For students')}</h2>
+  <p>${i?t('نظّم وحداتك، صحّح الإجابات وتابع تقدم كل طالب.','Organize units, review answers and follow individual progress.'):t('شاهد الشرح، صوّر حلك وتابع مواعيدك ودرجاتك.','Watch lessons, photograph your work and track deadlines and marks.')}</p>
+  <a class="try" href="/?demo=${role}">${i?t('جرّب كمدرس','Try as teacher'):t('جرّب كطالب','Try as student')}</a></section>`).join('')}</div>
+  ${contact(support)}</main>`;
+}
+// Read-only, per-page personas. Never initialize the production client on demo routes.
+function sample(){
+  const now=new Date().toISOString(),due=new Date(Date.now()+86400000).toISOString();
+  const person={student:'s',label:t('مريم حسن','Mariam Hassan'),address:'student@example.invalid'};
+  const lesson={id:'l',course_id:'c',unit_name:t('الوحدة الأولى','Unit 1'),title:'Binary numbers',title_ar:'الأعداد الثنائية',materials:[],student_progress:[],created_at:now};
+  const task={id:'a',course_id:'c',lesson_id:'l',title:'Convert 1101 to decimal',title_ar:'حوّل 1101 إلى النظام العشري',instructions:'1101₂ = ?₁₀',max_score:5,due_at:due,created_at:now};
+  const records={profiles:{id:demo==='student'?'s':'t',role:demo,full_name:demo==='student'?person.label:t('أحمد عادل','Ahmed Adel')},
+    courses:[{id:'c',teacher_id:'t',title:'ICT · Senior 2',title_ar:'تكنولوجيا المعلومات · الصف الثاني الثانوي'}],
+    teacher_brand:[{teacher_id:'t',display_name:t('أحمد عادل','Ahmed Adel')}],subjects:[],lessons:[lesson],
+    assignments:[task,{...task,id:'b',title:'Convert 1001',title_ar:'حوّل 1001',instructions:'1001₂ = ?₁₀'}],
+    submissions:[{assignment_id:'a',student_id:'s',id:'w',answer_text:'8 + 4 + 1 = 13',submitted_at:now,score:5,feedback:t('إجابة صحيحة','Correct')}],
+    homework_opens:[{assignment_id:'a',student_id:'s',opened_at:now}],
+    announcements:[{id:'n',title:'Welcome',title_ar:'أهلاً بكم',body:t('شاهدوا الدرس قبل حل الواجب','Watch the lesson before attempting the exercise.'),published_at:now}]};
+  return {auth:{getSession:()=>({data:{session:{user:records.profiles}}})},rpc:()=>({data:[person]}),
+    from(name){
+      const q={data:records[name]||[],select:()=>q,order:()=>q,single:()=>q,eq:()=>q,in:()=>q};
+      return q;
+    }};
+}
+
+if(!preview)A.setupAuthEventHandlers(draw,go,toast,()=>lang);
 function header(){
   document.documentElement.lang=lang;
   document.documentElement.dir=lang==='ar'?'rtl':'ltr';
   document.documentElement.dataset.theme='light';
   return `<header class="top"><img src="/css/mark.svg" width="50" alt=""><strong>${t('مية مية','Meya Meya')}</strong>
-    ${button('lang',t('English','العربية'))}${A.isAuthenticated()?button('out',t('خروج','Sign out')):''}</header>`;
+    ${button('lang',t('English','العربية'))}${preview?'<a href="/">↩ '+t('خروج من التجربة','Exit demo')+'</a>':A.isAuthenticated()?button('out',t('خروج','Sign out')):''}</header>`;
 }
 function input(name,label,type='text',attrs=''){
   return `<label>${label}<input name="${name}" type="${type}" required ${attrs}></label>`;
@@ -38,13 +78,13 @@ function input(name,label,type='text',attrs=''){
 const form=(action,fields,id='',label=t('حفظ','Save'))=>`<form class="fields" data-action="${action}" data-id="${id}">${fields}<button>${label}</button><progress hidden max="100"></progress></form>`;
 const pick=(items,id,key)=>`<select data-pick="${key}" aria-label="${key}">${items.map(([v,l])=>`<option value="${v}" ${v===id?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
 const empty=()=>t('لا توجد إضافات حتى الآن','Nothing here yet');
-const names=()=>[t('الدروس','Lessons'),t('الواجبات','Homework'),t('الدرجات','Grades'),t('التقييم الأسبوعي','Weekly review'),t('الإعلانات','Updates')];
+const names=()=>[t('أعمال الصف','Classwork'),t('الواجبات','Homework'),t('الدرجات','Grades'),t('التقييم الأسبوعي','Weekly review'),t('ساحة الصف','Stream')];
 function editContent(table,item,key){
   if(!teacher)return '';
   const label=t('تعديل','Edit');
   const field=(name,text)=>input(name,text,'text',`value="${esc(item[name])}"`);
   return `<details><summary>${label}</summary>${form(table+'-edit',
-    field('title',t('العنوان','Title'))+field(key,t('التفاصيل','Details')),item.id)}</details>`;
+    field('title',t('العنوان','Title'))+(table==='lessons'?unitField(item.unit_name):'')+field(key,t('التفاصيل','Details')),item.id)}</details>`;
 }
 function longText(name,label,value='',limit=8000){
   return `<label class="long-text">${label}<textarea name="${name}" dir="auto" maxlength="${limit}" rows="4">${esc(value)}</textarea></label>`;
@@ -74,7 +114,7 @@ function courseName(c){
   return [lang==='ar'&&c.subjects?.name_ar||c.subjects?.name,lang==='ar'&&c.title_ar||c.title].filter(Boolean).join(' · ');
 }
 function inviteForm(){
-  return form('join',input('invitation',t('كود الدعوة','Invitation code'),'text','dir="ltr" autocomplete="off"'),'',t('انضم للمقرر','Join course'));
+  return form('join',input('invitation',t('كود الدعوة','Invitation code'),'text','dir="ltr" autocomplete="off" value="'+esc(pending())+'"'),'',t('انضم للمقرر','Join course'));
 }
 function contact(email){
   const href=email?'mailto:'+encodeURIComponent(email).replace('%40','@'):'mailto:';
@@ -111,7 +151,7 @@ function brandPanel(b,owner){
 async function studentList(roster){
   const [invite]=await query(db.from('course_invites').select('*').eq('course_id',course));
   return `<section><h2>${t('دعوة الطلاب','Invite students')}</h2>
-    ${invite?`<label>${t('انسخ الكود','Copy this code')}<input class="search" readonly dir="ltr" value="${esc(invite.code)}" onclick="this.select()"></label>
+    ${invite?`<label>${t('انسخ الكود','Copy this code')}<input class="search" readonly dir="ltr" value="${esc(invite.code)}" onclick="this.select()"></label><label>${t('رابط الدعوة','Invite link')}<input dir="ltr" readonly value="${esc(location.origin+'/?join='+invite.code)}" onclick="this.select()"></label>
       <small>${t('ينتهي في','Expires')} ${date(invite.expires_at)}</small>`:''}
     ${form('rotate','','',invite?t('إلغاء الكود وإصدار بديل','Replace code'):t('إنشاء كود لمدة أسبوع','Create 7-day code'))}
     ${form('batch',longText('addresses',t('بريد كل طالب في سطر، بحد أقصى ٥٠','Verified emails, one per line (up to 50)')),'',t('إضافة الطلاب','Enroll students'))}</section>
@@ -215,6 +255,20 @@ function flushPlayback(){
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushPlayback()});
 
+async function notices(courses){
+  const items=[];
+  for(const table of ['lessons','assignments']){
+    const rows=await query(db.from(table).select('id,course_id,title,title_ar,created_at').order('created_at',{ascending:false}));
+    for(const row of rows){
+      const group=courses.find(c=>c.id===row.course_id);
+      if(!group||!row.created_at||localStorage.getItem('seen:'+me.id+':'+row.id))continue;
+      const key=(table==='lessons'?'lesson:':'due:')+group.id+':'+row.id;
+      items.push({time:Date.parse(row.created_at),link:button(key,esc(courseName(group))+' · '+(table==='lessons'?t('درس','Lesson'):t('واجب','Homework'))+' · '+title(row))});
+    }
+  }
+  return items.length?`<details class="panel"><summary>${t('الجديد','New')} · ${items.length}</summary><div class="flex">${items.sort((a,b)=>b.time-a.time).map(i=>i.link).join('')}</div></details>`:'';
+}
+const unitField=(value='')=>`<label>${t('الوحدة','Unit')}<input maxlength="100" name="unit_name" value="${esc(value)}"></label>`;
 async function dashboard(){
   const user=(await query(db.auth.getSession())).session.user;
   me=await query(db.from('profiles').select('*').eq('id',user.id).single());
@@ -241,25 +295,33 @@ async function dashboard(){
     if(me.role==='parent')return html+`<section>${t('تأكد من تسجيل ابنك ببريدك كولي أمر وتأكيد الحسابين.','Your child must list your email as guardian. Verify both accounts.')}</section>`;
     return html+`<section class="starter"><h2>${t('كل دروسك في مكان واحد','All your classes in one place')}</h2>
     <p>${t('شاهد الشرح وسلّم الواجبات وتابع درجاتك أسبوعيًا. للاشتراك، اطلب كود الدعوة من مدرسك أو أرسل له بريد حسابك المؤكد.','Watch lessons, submit work and follow your results. Ask your teacher for a code or send them your verified email to subscribe.')}</p>
-    ${inviteForm()}${contact('')}<small> ${t('اكتب بريد مدرسك في الرسالة.','Enter your teacher’s address in your mail app.')}</small></section>`;
+    ${inviteForm()}${contact(support)}<small> ${t('اكتب بريد مدرسك في الرسالة.','Enter your teacher’s address in your mail app.')}</small></section>`;
   }
   if(!courses.some(c=>c.id===course))course=courses[0].id;
   const roster=await query(db.rpc(teacher?'teacher_roster':'classroom_roster',{c:course}));
   if(!roster.some(s=>s.student===student))student=roster[0]?.student;
-  const tabs=[...names(),t('المقررات','Courses'),t('الطلاب','Students'),t('التقارير','Reports')];
-  const nav=teacher?[5,6,0,1,2,3,4,7]:me.role==='parent'?[1,2,3,4]:[5,0,1,2,3,4];
+  const tabs=[...names(),t('المقررات','Courses'),t('الأشخاص','People'),t('التقارير','Reports')];
+  const nav=teacher?[5,4,0,6,2,1,3,7]:me.role==='parent'?[1,2,3,4]:[5,4,0,6,2,1,3];
   if(!nav.includes(tab))tab=nav[0];
   html+=`<nav class="studio-nav">${nav.map(i=>button('tab'+i,tabs[i],tab===i)).join('')}</nav>`;
   html+=`<section class="picker"><div class="fields"><label>${t('المقرر','Course')}${pick(courses.map(c=>[c.id,[c.subjects?.name,lang==='ar'&&c.title_ar||c.title].filter(Boolean).join(' · ')]),course,'course')}</label>
     ${roster.length&&me.role!=='student'&&[1,2,3].includes(tab)?`<label>${t('الطالب','Student')}${pick(roster.map(s=>[s.student,s.label]),student,'student')}</label>`:''}</div>
     ${teacher?`<div class="flex">${button('quick0',t('＋ رفع درس','＋ Upload lesson'))}${button('quick1',t('＋ رفع واجب','＋ Upload homework'))}</div>`:''}</section>`;
-  if(tab===6)return html+await studentList(roster);
+  if(!teacher&&me.role==='student'){
+    if(pending())html+='<section>'+inviteForm()+'</section>';
+    html+=await notices(courses);
+  }
+  if(tab===6){
+    if(teacher)return html+await studentList(roster);
+    const [brand]=await query(db.from('teacher_brand').select('display_name,portrait,contact').eq('teacher_id',courses.find(c=>c.id===course).teacher_id));
+    return html+(brand?brandPanel(brand,false):contact(support))+'<section>'+t('أنت','You')+' · '+esc(me.full_name)+'</section>';
+  }
   if(tab===5){
     if(!teacher){
       const [b]=await query(db.from('teacher_brand').select('*').eq('teacher_id',courses.find(c=>c.id===course).teacher_id));
       return html+(b?brandPanel(b,false):'')+await dueNow()+`<details class="panel"><summary>${t('انضم لمقرر آخر','Join another course')}</summary>${inviteForm()}</details>`;
     }
-    return html+`<div class="gridbox">${courses.map(c=>`<section class="course-tile"><small>${t('مقرر','Course')}</small><h2>${esc(courseName(c))}</h2>${button('course:'+c.id,t('عرض الدروس','View lessons'))}</section>`).join('')}</div>`;
+    return html+`<div class="gridbox">${courses.map(c=>`<section class="course-tile"><small>${t('مقرر','Course')}</small><h2>${esc(courseName(c))}</h2>${button('course:'+c.id,t('فتح المقرر','Open course'))}</section>`).join('')}</div>`;
   }
   if(tab===7)return html+await reportView(roster);
   const rows=(table,sort)=>query(db.from(table).select('*').eq('course_id',course).order(sort,{ascending:table==='lessons'}));
@@ -268,20 +330,35 @@ async function dashboard(){
   if(tab===0){
     const linked=await rows('assignments','due_at');
     const lessons=await query(db.from('lessons').select('*,materials(*),student_progress(*)').eq('course_id',course).order('position').order('created_at'));
-    if(teacher)body+=form('lessons',heading+input('description',t('شرح مختصر','Summary')));
-    const player=(id,lesson,video=true)=>tracked&&video&&/^[\w-]+$/.test(id||'')?button('play:'+lesson+':'+id,t('تشغيل الفيديو','Play video')):/^[\w-]+$/.test(id||'')?`<div class="resource"><iframe loading="lazy" title="${t('محتوى الدرس','Lesson resource')}" allowfullscreen allow="autoplay; fullscreen" src="https://drive.google.com/file/d/${id}/preview"></iframe>
+    if(teacher)body+=form('lessons',heading+unitField()+input('description',t('شرح مختصر','Summary')));
+    const stamp=html=>!teacher&&html?`<div class="stamped">${html}<span dir="auto">${esc(me.full_name)}</span></div>`:html;
+    const player=(id,lesson,video=true)=>video?stamp(resource(id,lesson,true)):resource(id,lesson,false);
+    const resource=(id,lesson,video)=>tracked&&video&&/^[\w-]+$/.test(id||'')?button('play:'+lesson+':'+id,t('تشغيل الفيديو','Play video')):/^[\w-]+$/.test(id||'')?`<div class="resource"><iframe loading="lazy" title="${t('محتوى الدرس','Lesson resource')}" allowfullscreen allow="autoplay; fullscreen" src="https://drive.google.com/file/d/${id}/preview"></iframe>
       ${!teacher?button('viewer:'+lesson+':'+id,t('تفعيل الوصول بحسابي','Enable access for my account')):''}
       <small>${t(' للمشاهدة سجّل الدخول إلى جوجل بنفس بريدك الدراسي.',' Sign in to Google with your enrolled email to view.')}</small></div>`:'';
-    for(const l of lessons){
-      body+=`<article><h3>${title(l)}</h3><p>${esc(l.description)}</p>${editContent('lessons',l,'description')}
-      ${l.video_provider==='google_drive'?player(l.video_file_id,l.id):''}
+    let lastUnit;
+    const unit=l=>l.unit_name?.trim()||t('عام','General');
+    for(const l of lessons.sort((x,y)=>unit(x).localeCompare(unit(y),lang,{numeric:true}))){
+      if(lastUnit!==unit(l)){lastUnit=unit(l);body+='<h3 class="unit">'+esc(lastUnit)+'</h3>'}
+      body+=`<article id="task-${l.id}"><h3>${title(l)}</h3><p>${esc(l.description)}</p>${editContent('lessons',l,'description')}
+      ${preview?stamp('<video controls playsinline src="/css/binary.webm"></video>'):l.video_provider==='google_drive'?player(l.video_file_id,l.id):''}
       ${l.materials.map(m=>`<details><summary>${m.kind==='solution'?t('حل الواجب · ','Solution · '):''}${title(m)}</summary>${player(m.storage_file_id,l.id,m.kind==="solution")}</details>`).join('')}
       ${linked.filter(a=>a.lesson_id===l.id).map(a=>button('due:'+course+':'+a.id,title(a))).join(' ')}
       ${teacher?form('drive',`<label>${t('نوع المحتوى','Resource')}<select name="kind"><option value="lesson">${t('شرح أو ملف','Explanation or file')}</option><option value="solution">${t('فيديو حل الواجب','Homework solution video')}</option></select></label>`+input('file',t('فيديو أو ملف','Video or material'),'file','accept="video/mp4,video/webm,application/pdf,image/png,image/jpeg"'),l.id,t('رفع','Upload')):l.student_progress.some(p=>p.completed)?t('✓ مكتمل','✓ Completed'):form('complete','',l.id,t('أنهيت الدرس','Mark complete'))}</article>`;
     }
+    const general=linked.filter(a=>!lessons.some(l=>l.id===a.lesson_id));
+    if(general.length)body+='<h3 class="unit">'+t('واجبات عامة','General homework')+'</h3>'+general.map(a=>button('due:'+course+':'+a.id,title(a))).join(' ');
   }else if(tab===4){
     if(teacher)body+=form('announcements',heading+input('body',t('نص الإعلان','Message')));
-    for(const a of await rows('announcements','published_at'))body+=`<article><small>${date(a.published_at)}</small><h3>${title(a)}</h3>${esc(lang==='ar'&&a.body_ar||a.body)}${editContent('announcements',a,'body')}</article>`;
+    const posts=await rows('announcements','published_at');
+    const discuss=me.role!=='parent';
+    const comments=discuss&&posts.length?await query(db.from('stream_comments').select('*').in('announcement_id',posts.map(a=>a.id)).order('created_at')):[];
+    for(const a of posts){
+      body+=`<article><small>${date(a.published_at)}</small><h3>${title(a)}</h3>${esc(lang==='ar'&&a.body_ar||a.body)}${editContent('announcements',a,'body')}
+      ${comments.filter(c=>c.announcement_id===a.id).map(c=>`<p class="reply"><strong>${esc(c.author_name)}</strong> · ${date(c.created_at)}<br>${esc(c.message)}
+      ${teacher||me.id===c.author_id?button('remove:'+c.id,t('حذف','Remove')):''}</p>`).join('')}
+      ${discuss?form('reply',input('message',t('تعليق يراه الصف','Comment visible to class'),'text','maxlength="1200"'),a.id,t('نشر','Post')):''}</article>`;
+    }
   }else{
     const [allTasks,exams]=await Promise.all([query(db.from('assignments').select('*,assignment_recipients(student_id)').eq('course_id',course).order('due_at',{ascending:false})),rows('exams','starts_at')]);
     const tasks=allTasks.filter(a=>!a.selected_only||me.role==='student'||a.assignment_recipients.some(r=>r.student_id===student));
@@ -392,15 +469,20 @@ async function draw(){
     root.innerHTML=header()+A.getAuthPageHTML(page,lang,go);
     return;
   }
-  if(!A.isAuthenticated()){
-    root.innerHTML=header()+`<main><section class="welcome"><img src="/css/mark.svg" width="90" alt=""><h1>${t('خطوة كل يوم، لحد ما تجيب مية مية','One step closer to full marks')}</h1><p>${t('دروسك وواجباتك ونتائجك في مكان واحد.','Your lessons, homework and results in one place.')}</p><div class="flex">${button('login',t('تسجيل الدخول','Sign in'))}${button('regS',t('إنشاء حساب','Create account'))}</div></section></main>`;
+  if(!preview&&!A.isAuthenticated()){
+    root.innerHTML=header()+landing();
     return;
   }
   root.innerHTML=header()+'<main><progress></progress></main>';
   try{
     const content=await dashboard();
     if(id===revision){
-      root.innerHTML=header()+'<main>'+content+'</main>';
+      root.innerHTML=header()+'<main>'+(preview?'<aside class="demo-note">'+t('بيانات تجريبية للعرض فقط · تُعاد عند التحديث','Demo data · Read only · Resets on refresh')+'</aside>':'')+content+'</main>';
+      root.querySelectorAll('.stamped').forEach(wrapper=>{
+        const play=wrapper.querySelector('button[data-go^="play:"]');
+        if(play)wrapper.classList.add('waiting');
+      });
+      if(preview)root.querySelectorAll('form button:not([data-go]),form input,form textarea,form select,[data-go=xlsx]').forEach(el=>el.disabled=true);
       if(focusTask){
         const target=document.getElementById('task-'+focusTask)||root.querySelector('form[data-action="'+focusTask+'"]');
         const detail=target?.querySelector('details[data-task]');
@@ -452,6 +534,7 @@ async function upload(file,lesson_id,progress,kind){
 root.addEventListener('submit',async event=>{
   const f=event.target,{action,id}=f.dataset;
   if(!action)return;
+  if(preview){event.preventDefault();return}
   event.preventDefault();
   const data=Object.fromEntries(new FormData(f)), uid=me.id;
   if(f.dataset.busy)return;
@@ -474,7 +557,7 @@ root.addEventListener('submit',async event=>{
           portrait:await thumbnail(data.portrait),logo:await thumbnail(data.logo)}));
         break;
       case 'rotate':await query(db.rpc('rotate_invite',{c:course}));break;
-      case 'join':course=await query(db.rpc('join_invite',{invitation:data.invitation.trim()}));tab=0;break;
+      case 'join':course=await query(db.rpc('join_invite',{invitation:data.invitation.trim()}));sessionStorage.removeItem("mmInvite");tab=4;break;
       case 'batch':await query(db.rpc('enroll_batch',{c:course,addresses:data.addresses.trim().split(/[\s,;،]+/)}));break;
       case 'enroll':await query(db.rpc('enroll_student',{c:course,address:data.address}));break;
       case 'drive':await upload(data.file,id,f.querySelector('progress'),data.kind);break;
@@ -508,6 +591,8 @@ root.addEventListener('submit',async event=>{
         await query(db.from('submissions').insert({answer_text,attachment_file_id:path,student_id:uid,assignment_id:id}));
         break;
       }
+      case 'reply':
+        await query(db.from('stream_comments').insert({announcement_id:id,message:data.message.trim()}));break;
       case 'plan':
         await query(db.rpc('manage_teacher',{target:id,state:data.state,cap:Number(data.cap)}));break;
       case 'guide':
@@ -567,6 +652,8 @@ root.addEventListener('submit',async event=>{
 root.addEventListener('toggle',async e=>{
   const id=e.target.dataset.task;
   if(!id||!e.target.open||me.role!=='student')return;
+  if(preview)return;
+  localStorage.setItem('seen:'+me.id+':'+id,'1');
   const {error}=await db.from('homework_opens').insert({assignment_id:id,student_id:me.id});
   if(error&&error.code!=='23505')toast(t('تعذر تسجيل الفتح','Opening not recorded'));
 },true);
@@ -621,17 +708,26 @@ root.addEventListener('click',async e=>{
       v.controls=true;v.playsInline=true;
       Object.assign(v.dataset,{lesson,media,renew:Date.now()});
       v.src='/api/drive/media/'+lesson+'/'+media;
+      trigger.closest('.stamped')?.classList.remove('waiting');
       trigger.replaceWith(v);
-      v.onerror=()=>{v.replaceWith(trigger);toast(t('تعذر التشغيل','Playback unavailable'))};
+      v.onerror=()=>{v.closest('.stamped')?.classList.add('waiting');v.replaceWith(trigger);toast(t('تعذر التشغيل','Playback unavailable'))};
       await v.play();
     }catch{toast(t('تعذر التشغيل','Playback unavailable'))}
     return;
   }
+  if(key.startsWith('remove:')){
+    if(preview||!confirm(t('حذف التعليق؟','Remove comment?')))return;
+    try{await query(db.from('stream_comments').delete().eq('id',key.slice(7)));return draw()}
+    catch{return toast(t('تعذر الحذف','Could not remove comment'))}
+  }
   if(key==='lang'){lang=t('en','ar');localStorage.setItem('language',lang)}
   else if(key==='out'){await fetch('/api/drive/media/session',{method:'DELETE'}).catch(()=>{});await A.signOut();tab=5;page='home'}
   else if(key.startsWith('quick')){tab=Number(key.slice(5));focusTask=tab?'assignments':'lessons'}
-  else if(key.startsWith('course:')){course=key.slice(7);tab=0}
-  else if(key.startsWith('due:')){[,course,focusTask]=key.split(':');tab=1}
+  else if(key.startsWith('course:')){course=key.slice(7);tab=4}
+  else if(key.startsWith('due:')||key.startsWith('lesson:')){
+    [,course,focusTask]=key.split(':');tab=key.startsWith('due:')?1:0;
+    if(!preview&&me.role==='student')localStorage.setItem('seen:'+me.id+':'+focusTask,'1');
+  }
   else if(key.startsWith('person:')){student=key.slice(7);tab=2}
   else if(key.startsWith('tab'))tab=Number(key.slice(3));
   else if(key.startsWith('viewer:')){
@@ -676,10 +772,11 @@ root.addEventListener('click',async e=>{
   }else page=key;
   draw();
 });
+if(preview){db=sample();tab=0;return draw()}
 try{
   const config=await (await fetch('/api/config')).json();
   if(!config.url||!config.key||config.key.startsWith('sb_secret'))throw Error();
-  grading=config.grading===true;tracked=config.tracked===true;
+  support=config.contact||"";grading=config.grading===true;tracked=config.tracked===true;
   window.__ENV__={VITE_SUPABASE_URL:config.url,VITE_SUPABASE_ANON_KEY:config.key};
   if('serviceWorker' in navigator && window.isSecureContext)
     navigator.serviceWorker.register('/sw.js').catch(()=>{});
